@@ -1,0 +1,155 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  payouts,
+  racePayout,
+  cosmetics,
+  categories,
+  carIndexById,
+  normalizeProgress,
+  isUnlocked,
+  awardRacePayout,
+  purchaseCosmetic,
+  equipCosmetic,
+  resolvedCosmetics
+} from './src/economy.js'
+import { circuits, newRace, tick } from './src/race.js'
+
+test('race payouts award $10, $5, $3, $1 for 1st through 4th place', () => {
+  assert.deepEqual(payouts, { 1: 10, 2: 5, 3: 3, 4: 1 })
+  assert.equal(racePayout(1), 10)
+  assert.equal(racePayout(2), 5)
+  assert.equal(racePayout(3), 3)
+  assert.equal(racePayout(4), 1)
+  assert.equal(racePayout(0), 0)
+  assert.equal(racePayout(5), 0)
+})
+
+test('normalizeProgress clamps money, preserves starters, and rejects invalid equipped IDs', () => {
+  const dirty = normalizeProgress({
+    money: -25.8,
+    unlocked: { body: ['ghost_id', 'cobalt'], decal: 'bad', tires: ['cryo', 'cryo'] },
+    equipped: { body: 'gold', decal: 'nonexistent', tires: 'cryo' }
+  })
+  assert.equal(dirty.money, 0)
+  assert.deepEqual(dirty.unlocked.body, ['pearl', 'cobalt'])
+  assert.deepEqual(dirty.unlocked.decal, ['stock'])
+  assert.deepEqual(dirty.unlocked.tires, ['regolith', 'cryo'])
+  assert.equal(dirty.equipped.body, 'pearl')
+  assert.equal(dirty.equipped.decal, 'stock')
+  assert.equal(dirty.equipped.tires, 'cryo')
+
+  const nanMoney = normalizeProgress({ money: Number.NaN })
+  assert.equal(nanMoney.money, 0)
+})
+
+test('awardRacePayout accumulates earnings across finishes', () => {
+  const state = normalizeProgress({ money: 0 })
+  assert.deepEqual(awardRacePayout(state, 1), { earned: 10, balance: 10 })
+  assert.deepEqual(awardRacePayout(state, 2), { earned: 5, balance: 15 })
+  assert.deepEqual(awardRacePayout(state, 3), { earned: 3, balance: 18 })
+  assert.deepEqual(awardRacePayout(state, 4), { earned: 1, balance: 19 })
+  assert.equal(state.money, 19)
+})
+
+test('purchaseCosmetic enforces funds, deducts price, unlocks, and auto-equips', () => {
+  const state = normalizeProgress({ money: 3 })
+  const tooExpensive = purchaseCosmetic(state, 'body', 'fire') // costs $4
+  assert.equal(tooExpensive.ok, false)
+  assert.equal(tooExpensive.reason, 'insufficient_funds')
+  assert.equal(tooExpensive.needed, 1)
+  assert.equal(state.money, 3)
+  assert.equal(isUnlocked(state, 'body', 'fire'), false)
+
+  awardRacePayout(state, 4) // +$1 -> $4
+  const bought = purchaseCosmetic(state, 'body', 'fire')
+  assert.equal(bought.ok, true)
+  assert.equal(bought.balance, 0)
+  assert.equal(isUnlocked(state, 'body', 'fire'), true)
+  assert.equal(state.equipped.body, 'fire')
+
+  const duplicate = purchaseCosmetic(state, 'body', 'fire')
+  assert.equal(duplicate.ok, false)
+  assert.equal(duplicate.reason, 'already_unlocked')
+})
+
+test('equipCosmetic only equips unlocked cosmetics', () => {
+  const state = normalizeProgress({ money: 0 })
+  assert.equal(equipCosmetic(state, 'decal', 'cyber').ok, false)
+  assert.equal(state.equipped.decal, 'stock')
+
+  state.money = 12
+  assert.equal(purchaseCosmetic(state, 'decal', 'cyber').ok, true)
+  assert.equal(equipCosmetic(state, 'decal', 'stock').ok, true)
+  assert.equal(state.equipped.decal, 'stock')
+  assert.equal(equipCosmetic(state, 'decal', 'cyber').ok, true)
+  assert.equal(state.equipped.decal, 'cyber')
+})
+
+test('completing a simulated race awards place payout to unlock body, decal, and tires', () => {
+  const race = newRace(circuits[0], 0, true)
+  const player = race.drivers[0]
+  const state = normalizeProgress({ money: 0 })
+  for (let i = 0; i < 6500 && !player.finish; i++) {
+    const t = race.track
+    const ahead = t.at(player.s + 14)
+    const steer = Math.max(-1, Math.min(1, Math.atan2(
+      Math.sin(ahead.yaw - player.yaw),
+      Math.cos(ahead.yaw - player.yaw)
+    ) * 2.4 - player.lane * 0.14))
+    tick(race, { gas: 1, reverse: 0, steer, brake: false, drift: false, boost: i >= 420 && i < 636 })
+  }
+  assert.ok(player.finish > 0, 'player should finish Tranquility Run')
+  const { earned } = awardRacePayout(state, race.place)
+  assert.equal(earned, payouts[race.place])
+
+  // Ensure enough to test unlocking across all three categories
+  while (state.money < 10) awardRacePayout(state, 1)
+  const startBal = state.money
+  const bodyItem = cosmetics.body.find(c => c.id === 'fire')
+  const decalItem = cosmetics.decal.find(c => c.id === 'center')
+  const tireItem = cosmetics.tires.find(c => c.id === 'whitewall')
+
+  assert.equal(purchaseCosmetic(state, 'body', bodyItem.id).ok, true)
+  assert.equal(purchaseCosmetic(state, 'decal', decalItem.id).ok, true)
+  assert.equal(purchaseCosmetic(state, 'tires', tireItem.id).ok, true)
+  assert.equal(state.money, startBal - bodyItem.price - decalItem.price - tireItem.price)
+
+  const look = resolvedCosmetics(state)
+  assert.equal(look.body.id, 'fire')
+  assert.equal(look.decal.id, 'center')
+  assert.equal(look.tires.id, 'whitewall')
+})
+
+test('expanded catalog includes 8 cars, 14 paints, 12 decals, 13 tires, 12 boosts and unlockable cars/boosts', () => {
+  assert.deepEqual(categories.map(c => c.id), ['car', 'body', 'decal', 'tires', 'boost'])
+  assert.equal(cosmetics.car.length, 8)
+  assert.equal(cosmetics.body.length, 14)
+  assert.equal(cosmetics.decal.length, 12)
+  assert.equal(cosmetics.tires.length, 13)
+  assert.equal(cosmetics.boost.length, 12)
+
+  const state = normalizeProgress({ money: 44 })
+  assert.deepEqual(state.unlocked.car, ['apex', 'vega', 'atlas'])
+  assert.deepEqual(state.unlocked.boost, ['ion'])
+  assert.equal(isUnlocked(state, 'car', 'aether'), false)
+  assert.equal(equipCosmetic(state, 'car', 'aether').ok, false)
+
+  const buyCar = purchaseCosmetic(state, 'car', 'aether')
+  assert.equal(buyCar.ok, true)
+  assert.equal(state.equipped.car, 'aether')
+  assert.equal(state.money, 26)
+  assert.equal(carIndexById(state.equipped.car), 6)
+  assert.equal(equipCosmetic(state, 'car', 'atlas').ok, true)
+  assert.equal(carIndexById(state.equipped.car), 2)
+
+  assert.equal(purchaseCosmetic(state, 'boost', 'flame').ok, true)
+  assert.equal(state.money, 23)
+  assert.equal(resolvedCosmetics(state).boost.id, 'flame')
+
+  assert.equal(purchaseCosmetic(state, 'boost', 'rainbow').ok, true)
+  assert.equal(state.money, 7)
+  assert.equal(resolvedCosmetics(state).boost.id, 'rainbow')
+  assert.equal(equipCosmetic(state, 'boost', 'ion').ok, true)
+  assert.equal(resolvedCosmetics(state).boost.id, 'ion')
+})

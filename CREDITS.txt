@@ -1,0 +1,17 @@
+Lunar Rush • third-party sound and material credits
+
+Car Engine Loop 96kHz 4s — qubodup, CC BY 3.0
+https://opengameart.org/content/car-engine-loop-96khz-4s
+https://creativecommons.org/licenses/by/3.0/
+engine.wav uses the normalized recording downmixed to mono, high-pass filtered,
+levelled and crossfaded at the loop boundary. Pitch and filtering vary in game.
+
+Racing car engine sound loops — domasx2, CC0
+https://opengameart.org/content/racing-car-engine-sound-loops
+idle.wav uses loop_0 with high-pass filtering, levelling and a loop crossfade.
+
+Moon 02 — Poly Haven, CC0
+https://polyhaven.com/a/moon_02
+Greg Zaal, Rico Cilliers and Jenelle van Heerden (photography)
+Dario Barresi (processing). 1K diffuse and OpenGL normal maps.
+https://creativecommons.org/publicdomain/zero/1.0/
