@@ -131,7 +131,7 @@ export class AudioBus{
     const t=c.currentTime
     if(!d||!this.enabled){smooth(this.level.gain,0,t,.018);return}
     if(c.state!=='running')c.resume?.().catch(()=>{})
-    if(d!==this.driver){this.driver=d;this.hit=null;this.gear=d.gear;this.landing=0;this.boosting=false}
+    if(d!==this.driver){this.driver=d;this.hit=null;this.pickup=d.boostPickup||null;this.gear=d.gear;this.landing=0;this.boosting=false}
     smooth(this.level.gain,.85,t)
     const m=mix(d)
     smooth(this.motor.frequency,m.filter,t,.072)
@@ -146,6 +146,7 @@ export class AudioBus{
     }
     if(d.boosting&&!this.boosting)this.oneShot('jetIgnite',.36)
     this.boosting=!!d.boosting
+    if(d.boostPickup&&this.pickup!==d.boostPickup){this.pickup=d.boostPickup;this.beep(940,.11)}
     if(this.gear!==d.gear){this.oneShot('gear',.17);this.gear=d.gear}
     if(d.landing>this.landing+.11)this.oneShot('land',.62*d.landing)
     this.landing=d.landing

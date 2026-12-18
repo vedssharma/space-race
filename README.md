@@ -25,14 +25,15 @@ Every destination uses its real-life surface gravity for traction, suspension lo
 ## Features & Mechanics
 
 - **Two Game Modes:**
-  - **Race:** 4-car grid against 3 AI opponents with payouts (`$10` / `$5` / `$3` / `$1` for 1st–4th).
+  - **Race:** 6-car grid against 5 AI opponents with payouts (`$15` / `$10` / `$6` / `$4` / `$2` / `$1` for 1st–6th).
   - **Time Trials:** Solo time attack with separate per-planet, per-handling personal best records.
 - **Handling Modes:**
   - **Assisted:** Adds lateral grip and corner guidance.
   - **Natural Grip:** Uses gravity-scaled planetary traction and fully manual steering.
 - **Fair, Tactical Jet Boost (`1.8s` burn · `10s` recharge):**
   - Hold left click to fire jet boost in short bursts or one full burn (`1.32x` top speed cap and thruster thrust). Releasing pauses fuel drain; depleting the tank triggers a `10s` recharge.
-  - All 3 AI rivals use the exact same boost duration, recharge cycle, and thrust, deciding when to boost based on alignment, corner braking envelopes, moving barriers, hazards, ramps, and traffic.
+  - All 5 AI rivals use the exact same boost duration, recharge cycle, and thrust, deciding when to boost based on alignment, corner braking envelopes, moving barriers, hazards, ramps, and traffic.
+  - **Ground Boost Markers:** Glowing cyan boost pads placed across all 45 circuits replenish boost to `100%` on pickup for any of the 6 racers (cancelling an active `10s` recharge or topping off partial charge, with a `6s` pad respawn cooldown).
 - **4-Wheel Physics, Ramps & Stunts:**
   - Suspension heave, pitch, roll, weight transfer under acceleration/braking, brake rotor heating, and wheelspin telemetry.
   - Handbrake drifting (`Shift`) with countersteering and drift distance tracking.
@@ -41,7 +42,7 @@ Every destination uses its real-life surface gravity for traction, suspension lo
   - Static rocks, barriers, and oscillating moving barriers (`slider` hazards) plus car-to-car and guardrail collisions.
   - 4-zone panel deformation (`front`, `rear`, `left`, `right`) affecting power, top speed, and grip.
 - **Cameras, Audio & Touch Support:**
-  - **3 Cameras:** Chase, Wide, and Hood view (`C`).
+  - **3 Cameras + Reverse View:** Chase, Wide, and Hood view (`C`), plus hold-to-look-back reverse camera (`B`).
   - **Procedural Web Audio Engine:** Multi-band engine loop, gear shifts, road/skid/grit layers, jet boost ignition/burn, and directional collision transients (`M` to mute).
   - **Responsive Touch HUD:** On-screen driving, drift, brake, and jet controls for touch/mobile screens.
 
@@ -68,6 +69,7 @@ Every destination uses its real-life surface gravity for traction, suspension lo
 | Jet Boost | Hold Left Mouse Button (`LMB`) |
 | Recover Car | `R` |
 | Cycle Camera (Chase / Wide / Hood) | `C` |
+| Reverse Camera (Look Back) | Hold `B` |
 | Pause | `Esc` or `P` |
 | Mute / Unmute Audio | `M` |
 | Toggle Fullscreen | `F` |

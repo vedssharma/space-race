@@ -1,6 +1,32 @@
 import {hazardLane} from './contact.js'
 
-export const boostDuration=1.8, boostRecharge=10
+export const boostDuration=1.8, boostRecharge=10, boostPadRespawn=6
+
+export function collectBoostPads(race,dt){
+  if(!race?.boostPads?.length)return
+  for(const pad of race.boostPads){
+    if(pad.cooldown>0)pad.cooldown=Math.max(0,pad.cooldown-dt)
+  }
+  if(race.time<0)return
+  for(const d of race.drivers||[]){
+    if(d.finish||d.missed||d.y>1.6)continue
+    for(const pad of race.boostPads){
+      if(pad.cooldown>0)continue
+      if(Math.abs(d.s-pad.s)<=pad.r+1.8&&Math.abs(d.lane-pad.lane)<=pad.r+1.15){
+        const refilled=d.boostRecharging||d.boost<0.999
+        d.boost=1
+        d.boostRecharging=false
+        d.boostPickup={time:race.time,padId:pad.id,x:d.x,z:d.z,y:(d.deck||0)+(d.y||0)}
+        pad.cooldown=boostPadRespawn
+        if(!d.i&&refilled&&race.time>=(race.until||0)){
+          race.notice='BOOST REFILLED  /  100%'
+          race.until=race.time+0.95
+        }
+        break
+      }
+    }
+  }
+}
 
 export function shouldAiBoost(race,d,ctx={}){
   if(!race?.track||!d||race.time<0||d.finish||d.missed||d.boostRecharging||d.boost<=0||d.air>0||d.v<-0.5||d.stuck>0.35)return false

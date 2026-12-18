@@ -4,8 +4,9 @@ import {cars,circuits,newRace,tick,step,recover} from './src/race.js'
 
 const throttle = {gas:1,brake:false,steer:0,reverse:0}
 for(const track of circuits)for(const [model,spec] of cars.entries()){
-  test(spec.name+' and three opponents can finish '+track.name,()=>{
+  test(spec.name+' and five opponents can finish '+track.name,()=>{
     const r=newRace(track,model)
+    assert.equal(r.drivers.length,6)
     const p=r.drivers[0]
     const maxTime=Math.max(180,Math.ceil(track.length/18))
     for(let n=0;n<maxTime/step&&!r.drivers.every(d=>d.finish);n++){

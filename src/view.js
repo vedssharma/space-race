@@ -4,7 +4,7 @@ import {RenderPass} from 'three/addons/postprocessing/RenderPass.js'
 import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js'
 import {OutputPass} from 'three/addons/postprocessing/OutputPass.js'
 import {vehicle,metal,box,mesh,batch} from './vehicle'
-import {stars,terrain,road} from './landscape'
+import {stars,terrain,road,boostMarkers} from './landscape'
 import {tireMarks} from './tracks.js'
 import {debris} from './debris'
 import {roadSpeed,hazardLane,clamp} from './race'
@@ -203,9 +203,17 @@ function particles(scene,boostSpec,planet=getPlanet('moon'),trackId=0){
     layer.speeds[j]=vx;layer.speeds[j+1]=vy;layer.speeds[j+2]=vz
     if(layer.cols&&col){layer.cols[j]=col.r;layer.cols[j+1]=col.g;layer.cols[j+2]=col.b}
   }
+  const lastPickups=new WeakMap()
   return (drivers,dt)=>{
     const now=performance.now()*.001
     for(const d of drivers){
+      if(d.boostPickup&&lastPickups.get(d)!==d.boostPickup.time){
+        lastPickups.set(d,d.boostPickup.time)
+        for(let i=0;i<20;i++){
+          const ang=i/20*PI*2+Math.random()*.2,spd=3.5+Math.random()*5.5
+          emit(boostTrail,d.x+cos(ang)*.9,d.deck+d.y+.45,d.z+sin(ang)*.9,d.deck,cos(ang)*spd,2.2+Math.random()*3.2,sin(ang)*spd,rivalParticleCol)
+        }
+      }
       if(!d.air&&!d.finish&&(Math.abs(d.v)>3||(d.wheelSlip||0)>.15)){
         const slipBoost=(d.wheelSlip||0)*140
         const amount=dt*Math.min(480,Math.abs(d.v)*3.4+Math.abs(d.side)*24+d.handbrake*170+slipBoost)
@@ -328,7 +336,7 @@ export class View{
       if(o.isInstancedMesh)o.dispose()
     })
     trash.forEach(r=>r?.dispose())
-    this.scene=null;this.cars=null;this.preview=null;this.moving=null;this.chips=null;this.dust=null;this.traces=null;this.headlight=null;this.beams=null;this.jetLight=null;this.garageJetLight=null;this.boostPreview=false;this.boostSpec=null
+    this.scene=null;this.cars=null;this.preview=null;this.moving=null;this.boostPads=null;this.chips=null;this.dust=null;this.traces=null;this.headlight=null;this.beams=null;this.jetLight=null;this.garageJetLight=null;this.boostPreview=false;this.boostSpec=null
   }
   makeScene(withSky=true,planet=null,trackId=0){
     this.clear()
@@ -410,12 +418,13 @@ export class View{
     this.sky.getObjectByName('solarDisc').position.copy(sunVector).normalize().multiplyScalar(1470).applyAxisAngle(new T.Vector3(0,1,0),-this.sky.rotation.y)
     const rock=terrain(scene,t,planet)
     this.moving=road(scene,t,rock,planet)
+    this.boostPads=boostMarkers(scene,t)
     if(planet.id==='earth')earthOutposts(scene,t,rock)
     else outposts(scene,t,rock)
-    const platePool=['04','18','33','12'].filter(n=>n!==race.drivers[0].model.number)
+    const platePool=['04','18','33','12','55','64'].filter(n=>n!==race.drivers[0].model.number)
     this.cars=race.drivers.map((d,i)=>{
-      const plate=i===0?d.model.number:platePool[i-1]
-      const car=vehicle(d.model,[look,'#f39a25','#468cec','#bf2544'][i],plate)
+      const plate=i===0?d.model.number:(platePool[i-1]||String(10+i))
+      const car=vehicle(d.model,[look,'#f39a25','#468cec','#bf2544','#22c58b','#a855f7'][i]||'#e5e7eb',plate)
       scene.add(car.root,car.shade)
       return car
     })
@@ -442,7 +451,7 @@ export class View{
     this.heading=race.drivers[0].yaw
     this.camLag=0;this.camLat=0
   }
-  draw(race,dt,mode){
+  draw(race,dt,mode,lookBack=false){
     const d=race.drivers[0],t=race.track,c=this.camera
     this.cars.forEach((car,i)=>{
       car.root.visible=i===0?true:!race.drivers[i].finish
@@ -474,6 +483,7 @@ export class View{
       const p=t.at(h.s,hazardLane(h,race.time))
       g.position.set(p.x,t.height(h.s),p.z)
     }
+    this.boostPads?.(race.boostPads,performance.now()*.001)
     this.traces(race.drivers)
     this.dust(race.drivers,dt)
     this.chips(race.drivers,dt)
@@ -481,36 +491,69 @@ export class View{
     const flame=d.boostFlame||0
     const jolt=d.impact*.045+d.landing*.018+d.scrape*.007+flame*.008+(!d.air?clamp((speed-18)/35,0,1)*.0045:0)
     const jitter=jolt*(Math.random()-.5)
-    if(mode===2){
-      // True visible hood camera mounted cleanly above the windshield cowl & damage envelope.
-      const cowlY=(d.model.cowlY||1.70)+(d.heave||0)
-      const cowlZ=-.72
-      const pitchBase=d.air||d.y>0?d.pitch:Math.atan(d.grade)+d.pitch*.65
-      const sy=sin(d.yaw),cy=cos(d.yaw)
-      c.position.set(d.x-sy*cowlZ,d.deck+d.y+.02+cowlY-Math.sin(pitchBase)*cowlZ+jitter*.5,d.z+cy*cowlZ)
-      c.fov=(innerWidth<innerHeight?74:58)+speed*.15+flame*7.5;c.updateProjectionMatrix()
-      c.rotation.set(pitchBase-.115+jitter,-d.yaw,d.air?d.roll:d.roll*.45,'YXZ')
-    }else{
+    if(mode!==2){
       const slipTrack=Math.max(d.handbrake*.82,clamp(Math.abs(d.slip)*1.25,0,.72))
       const targetHeading=d.air?d.yaw+Math.atan2(d.side,d.v):d.yaw-d.slip*slipTrack
       const delta=targetHeading-this.heading
       this.heading+=Math.atan2(sin(delta),cos(delta))*(1-Math.exp(-dt*6))
-      const a=this.heading
       const targetLag=clamp(d.throttle*.55-(d.braking?.65:0)+flame*.85,-.65,1.4)
       this.camLag+=(targetLag-this.camLag)*(1-Math.exp(-dt*5.5))
       const targetLat=clamp(-d.side*.09,-1.1,1.1)
       this.camLat+=(targetLat-this.camLat)*(1-Math.exp(-dt*4.5))
-      const dist=[8.1,12.2][mode]+speed*.034+this.camLag
-      const grade=Math.atan(d.grade)*Math.cos(d.yaw-t.at(d.s).yaw)
-      const lift=d.deck+[3.55,6.0][mode]+d.y*.82-dist*grade*.76
-      const kick=d.lastHit?d.impact*(d.lastHit.nx*cos(a)+d.lastHit.nz*sin(a)):0
-      c.position.set(d.x-sin(a)*dist+cos(a)*this.camLat+kick*cos(a)*.29,lift+jitter+d.landing*.09,d.z+cos(a)*dist+sin(a)*this.camLat+kick*sin(a)*.29)
-      c.fov=(innerWidth<innerHeight?74:57)+speed*.17+flame*7.5;c.updateProjectionMatrix()
-      c.rotation.set([-.16,-.258][mode]+(d.air?-.026:grade*.73)+jitter,-a,-d.roll*.12+kick*.041,'YXZ')
     }
+    const pose=cameraPose(d,t,mode,{heading:this.heading,camLag:this.camLag,camLat:this.camLat,jitter},lookBack)
+    c.position.set(...pose.position)
+    c.fov=pose.fov;c.updateProjectionMatrix()
+    c.rotation.set(...pose.rotation,'YXZ')
     this.sky.position.copy(c.position)
     this.sun.position.set(d.x+62,d.deck+sunY[t.id],d.z+32)
     this.sun.target.position.set(d.x,d.deck,d.z)
     this.renderScene()
+  }
+}
+
+export function cameraPose(d,t,mode,camState={},lookBack=false){
+  const speed=roadSpeed(d),flame=d.boostFlame||0,jitter=camState.jitter||0
+  const narrow=typeof innerWidth!=='undefined'&&typeof innerHeight!=='undefined'&&innerWidth<innerHeight
+  if(mode===2){
+    const cowlY=(d.model.cowlY||1.70)+(d.heave||0)
+    const pitchBase=d.air||d.y>0?d.pitch:Math.atan(d.grade)+d.pitch*.65
+    const sy=sin(d.yaw),cy=cos(d.yaw)
+    const fov=(narrow?74:58)+speed*.15+flame*7.5
+    if(lookBack){
+      const rearZ=.85
+      return {
+        position:[d.x-sy*rearZ,d.deck+d.y+.02+cowlY+.14-Math.sin(pitchBase)*rearZ+jitter*.5,d.z+cy*rearZ],
+        rotation:[-pitchBase-.08+jitter,-d.yaw+PI,-(d.air?d.roll:d.roll*.45)],
+        fov
+      }
+    }
+    const cowlZ=-.72
+    return {
+      position:[d.x-sy*cowlZ,d.deck+d.y+.02+cowlY-Math.sin(pitchBase)*cowlZ+jitter*.5,d.z+cy*cowlZ],
+      rotation:[pitchBase-.115+jitter,-d.yaw,d.air?d.roll:d.roll*.45],
+      fov
+    }
+  }
+  const a=camState.heading??d.yaw
+  const camLag=camState.camLag||0,camLat=camState.camLat||0
+  const dist=[8.1,12.2][mode]+speed*.034+camLag
+  const grade=Math.atan(d.grade)*Math.cos(d.yaw-t.at(d.s).yaw)
+  const kick=d.lastHit?d.impact*(d.lastHit.nx*cos(a)+d.lastHit.nz*sin(a)):0
+  const baseH=[3.55,6.0][mode],basePitch=[-.16,-.258][mode]
+  const dirSign=lookBack?1:-1
+  const lift=d.deck+baseH+d.y*.82+dirSign*dist*grade*.76
+  return {
+    position:[
+      d.x+dirSign*sin(a)*dist+cos(a)*camLat+kick*cos(a)*.29,
+      lift+jitter+d.landing*.09,
+      d.z-dirSign*cos(a)*dist+sin(a)*camLat+kick*sin(a)*.29
+    ],
+    rotation:[
+      basePitch+(d.air?-.026:-dirSign*grade*.73)+jitter,
+      lookBack?-a+PI:-a,
+      (lookBack?1:-1)*(d.roll*.12-kick*.041)
+    ],
+    fov:(narrow?74:57)+speed*.17+flame*7.5
   }
 }

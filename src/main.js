@@ -171,8 +171,9 @@ function help(){
     <div class="row"><b>Jet boost (10s recharge)</b>Hold left click</div>
     <div class="row"><b>Recover</b>R</div>
     <div class="row"><b>Camera / pause</b>C / Esc</div>
+    <div class="row"><b>Reverse camera (look back)</b>Hold B</div>
     <div class="row"><b>Sound / fullscreen</b>M / F</div>
-    <p style="margin-top:18px">Brake before sharp turns. Above 25 km/h, hold Shift and steer to slide the rear out. Release Shift to regain grip. Hold left click to fire jet boost as long as you want; once empty it takes 10s to recharge. In flight, W and S pitch the nose. Hold A or D for about 2 seconds for a 360° spin, then release to line up your landing. Current destination gravity (${p.name}): ${p.gravity.toFixed(2)} m/s².</p>
+    <p style="margin-top:18px">Brake before sharp turns. Above 25 km/h, hold Shift and steer to slide the rear out. Release Shift to regain grip. Hold left click to fire jet boost as long as you want; once empty it takes 10s to recharge. Drive over glowing cyan boost markers on the track to refill boost to 100% instantly. Hold B to look behind you. In flight, W and S pitch the nose. Hold A or D for about 2 seconds for a 360° spin, then release to line up your landing. Current destination gravity (${p.name}): ${p.gravity.toFixed(2)} m/s².</p>
     <button class="primary" id="ok">Got it</button>`,'Selene  /  Solar Rush')
   $('ok').onclick=close
 }
@@ -469,8 +470,8 @@ function finish(){
     save()
     syncWallet()
   }else if(record){save()}
-  const rankLabel=['','1st','2nd','3rd','4th'][race.place]||(race.place+'th')
-  dialog(['','Victory','Second place','Third place','Fourth place'][race.place],`
+  const rankLabel=['','1st','2nd','3rd','4th','5th','6th'][race.place]||(race.place+'th')
+  dialog(['','Victory','Second place','Third place','Fourth place','Fifth place','Sixth place'][race.place]||(rankLabel+' place'),`
     <p>${planet.name} · ${trackName} · ${cars[prefs.car].name} · ${race.assist?"Assisted":"Natural grip"}</p>
     ${unlockBanner}
     ${chBanner}
@@ -487,7 +488,7 @@ function finish(){
     <button class="secondary" id="results-challenges">${chBtnLabel}</button>
     <button class="secondary" id="results-garage">Garage · $${prefs.money}</button>
     <button class="secondary" id="retry">Race again</button>
-    <button class="secondary" id="exit">Circuit select</button>`,planet.name+'  /  '+race.place+' of 4')
+    <button class="secondary" id="exit">Circuit select</button>`,planet.name+'  /  '+race.place+' of '+race.drivers.length)
   $('next').onclick=()=>{prefs.course=next.id;save();start()}
   $('results-challenges').onclick=()=>challengesModal(race.newlyCompleted?.[0]?.scope||'daily')
   $('results-garage').onclick=()=>garage()
@@ -500,6 +501,12 @@ function minimap(){
   const path=new Path2D(t.path)
   map.stroke(path);map.lineWidth=2.4;map.strokeStyle='#cacdd1';map.stroke(path)
   const track=race.track,p=race.drivers[0]
+  for(const pad of race.boostPads||[]){
+    if(pad.cooldown>0||pad.s<p.s||pad.s>p.s+220)continue
+    const [x,y]=t.project(track.at(pad.s,pad.lane))
+    map.fillStyle='#38d9ff'
+    map.beginPath();map.moveTo(x,y-2.8);map.lineTo(x+2.8,y);map.lineTo(x,y+2.8);map.lineTo(x-2.8,y);map.closePath();map.fill()
+  }
   for(const h of track.hazards){
     if(h.s<p.s||h.s>p.s+220)continue
     const [x,y]=t.project(track.at(h.s,hazardLane(h,race.time)))
@@ -522,7 +529,7 @@ function minimap(){
 }
 function render(dt){
   const p=race.drivers[0],t=race.track,time=race.time
-  view.draw(race,dt,prefs.camera)
+  view.draw(race,dt,prefs.camera,keys.has('KeyB'))
   if(race.mode==='trial'){
     const best=prefs.best[recordKey(t,race.assist,'trial',race.planet?.id||prefs.planet)]
     $('position').textContent=best?clock(best):'--:--.--'
@@ -583,7 +590,7 @@ addEventListener('keydown',e=>{
   if(e.metaKey||e.ctrlKey||e.altKey)return
   if(prefs.sound&&(!audio.ctx||audio.ctx.state!=='running'))unlockAudio()
   const code=remap[e.code]||e.code
-  if(mode==='race'&&['KeyW','KeyA','KeyS','KeyD','Space','ShiftLeft','ShiftRight'].includes(code)){
+  if(mode==='race'&&['KeyW','KeyA','KeyS','KeyD','Space','ShiftLeft','ShiftRight','KeyB'].includes(code)){
     e.preventDefault();keys.add(code)
   }
   if(e.repeat)return

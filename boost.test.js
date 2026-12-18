@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {chassis} from './src/contact.js'
-import {boostDuration,boostRecharge,shouldAiBoost,stepBoost,boostHudState} from './src/boost.js'
-import {circuits,newRace,tick,step} from './src/race.js'
+import {boostDuration,boostPadRespawn,boostRecharge,collectBoostPads,shouldAiBoost,stepBoost,boostHudState} from './src/boost.js'
+import {circuits,getCircuits,newRace,tick,step} from './src/race.js'
+import {planets} from './src/planets.js'
 
 function makeDriver(overrides={}){
   return {i:0,missed:0,finish:0,...chassis(),...overrides}
@@ -200,9 +201,7 @@ test('shouldAiBoost fires on clear acceleration opportunities and holds back in 
     r.time=2
     const ai=r.drivers[1]
     Object.assign(ai,straightPose,{s:60,lane:0,v:22,side:0,air:0,missed:0,finish:0,stuck:0,boost:1,boosting:false,boostRecharging:false})
-    r.drivers[0].s=0
-    r.drivers[2].s=0
-    r.drivers[3].s=0
+    for(const o of r.drivers)if(o!==ai)o.s=0
     return {r,ai}
   }
 
@@ -278,16 +277,19 @@ test('shouldAiBoost fires on clear acceleration opportunities and holds back in 
   }
 })
 
-test('all three AI opponents actively boost, recharge, and finish cleanly in assisted and natural races',()=>{
+test('all five AI opponents actively boost, recharge, and finish cleanly in assisted and natural races',()=>{
   const neutral={gas:1,brake:false,steer:0,reverse:0,boost:false}
   for(const [trackId,assist] of [[0,true],[2,true],[0,false],[2,false]]){
     const t=circuits[trackId]
     const r=newRace(t,0,assist)
     const aiDrivers=r.drivers.slice(1)
-    const ignitions=[0,0,0]
-    const recharges=[0,0,0]
-    const prevBoosting=[false,false,false]
-    const prevRecharging=[false,false,false]
+    assert.equal(aiDrivers.length,5)
+    const ignitions=aiDrivers.map(()=>0)
+    const recharges=aiDrivers.map(()=>0)
+    const pickups=aiDrivers.map(()=>0)
+    const prevBoosting=aiDrivers.map(()=>false)
+    const prevRecharging=aiDrivers.map(()=>false)
+    const lastPickup=aiDrivers.map(()=>null)
 
     const maxSteps=Math.ceil(360/step)
     for(let n=0;n<maxSteps&&!aiDrivers.every(d=>d.finish);n++){
@@ -295,16 +297,17 @@ test('all three AI opponents actively boost, recharge, and finish cleanly in ass
       aiDrivers.forEach((d,idx)=>{
         if(d.boosting&&!prevBoosting[idx])ignitions[idx]++
         if(d.boostRecharging&&!prevRecharging[idx])recharges[idx]++
+        if(d.boostPickup&&d.boostPickup!==lastPickup[idx]){pickups[idx]++;lastPickup[idx]=d.boostPickup}
         prevBoosting[idx]=d.boosting
         prevRecharging[idx]=d.boostRecharging
       })
     }
 
     assert.equal(r.boosts,0,`${t.name} (assist=${assist}) should not count AI boosts as player boosts`)
-    for(let idx=0;idx<3;idx++){
+    for(let idx=0;idx<aiDrivers.length;idx++){
       assert.ok(aiDrivers[idx].finish>0,`${t.name} (assist=${assist}) AI ${idx+1} should finish`)
       assert.ok(ignitions[idx]>=2,`${t.name} (assist=${assist}) AI ${idx+1} ignited boost only ${ignitions[idx]} times`)
-      assert.ok(recharges[idx]>=1,`${t.name} (assist=${assist}) AI ${idx+1} triggered recharge ${recharges[idx]} times`)
+      assert.ok(recharges[idx]+pickups[idx]>=1,`${t.name} (assist=${assist}) AI ${idx+1} neither recharged nor collected pads`)
     }
   }
 })
@@ -334,4 +337,98 @@ test('boostHudState returns expected labels and flags across all states',()=>{
     charging:true,
     label:'RECHARGING · 40%'
   })
+})
+
+test('all 45 circuits across 5 planets generate boostPads inside track width and clear of ramps',()=>{
+  for(const planet of planets){
+    for(const t of getCircuits(planet.id)){
+      assert.ok(Array.isArray(t.boostPads),`${planet.id} ${t.name} missing boostPads`)
+      assert.ok(t.boostPads.length>=8,`${planet.id} ${t.name} has only ${t.boostPads.length} boostPads`)
+      if(t.id>=2)assert.ok(t.boostPads.length>=20,`${planet.id} ${t.name} should have >=20 boostPads, got ${t.boostPads.length}`)
+      for(const pad of t.boostPads){
+        assert.ok(Math.abs(pad.lane)+pad.r<=t.width,`${planet.id} ${t.name} pad ${pad.id} exceeds width`)
+        const onRamp=t.ramps.some(r=>pad.s>r.s-18&&pad.s<r.s+r.len+22)
+        assert.equal(onRamp,false,`${planet.id} ${t.name} pad ${pad.id} overlaps ramp`)
+      }
+    }
+  }
+})
+
+test('collectBoostPads refills recharging, partial, and full boost to 100%, allows any of 6 racers, and enforces respawn cooldown',()=>{
+  const t=circuits[0]
+  const dt=1/120
+  const pad={id:0,s:150,lane:0,r:2.3,cooldown:0}
+
+  // Player during 10s recharge -> refills to 100%, clears boostRecharging, allows boost on next tick
+  {
+    const r=newRace(t,0,true)
+    r.time=4
+    r.boostPads=[{...pad}]
+    const p=r.drivers[0]
+    p.s=150;p.lane=0;p.boost=0.2;p.boostRecharging=true;p.boosting=false
+    collectBoostPads(r,dt)
+    assert.equal(p.boost,1)
+    assert.equal(p.boostRecharging,false)
+    assert.equal(r.boostPads[0].cooldown,boostPadRespawn)
+    assert.equal(r.notice,'BOOST REFILLED  /  100%')
+    stepBoost(r,p,{boost:true},dt)
+    assert.equal(p.boosting,true)
+  }
+
+  // Partial boost -> fills to 100%
+  {
+    const r=newRace(t,0,true)
+    r.time=4
+    r.boostPads=[{...pad}]
+    const p=r.drivers[0]
+    p.s=150;p.lane=1.0;p.boost=0.45;p.boostRecharging=false
+    collectBoostPads(r,dt)
+    assert.equal(p.boost,1)
+    assert.equal(p.boostRecharging,false)
+  }
+
+  // Full boost -> stays at 100% and consumes pad
+  {
+    const r=newRace(t,0,true)
+    r.time=4
+    r.boostPads=[{...pad}]
+    const p=r.drivers[0]
+    p.s=150;p.lane=0;p.boost=1;p.boostRecharging=false
+    collectBoostPads(r,dt)
+    assert.equal(p.boost,1)
+    assert.equal(r.boostPads[0].cooldown,boostPadRespawn)
+    assert.equal(r.notice,'')
+  }
+
+  // Any AI racer (i=1..5) can pick up pad; cooldown blocks second racer until boostPadRespawn elapses
+  for(const idx of [1,2,3,4,5]){
+    const r=newRace(t,0,true)
+    r.time=4
+    r.boostPads=[{...pad}]
+    const ai=r.drivers[idx]
+    const trailing=r.drivers[0]
+    ai.s=150;ai.lane=0;ai.boost=0.1;ai.boostRecharging=true
+    trailing.s=100;trailing.lane=0;trailing.boost=0.3;trailing.boostRecharging=true
+    collectBoostPads(r,dt)
+    assert.equal(ai.boost,1)
+    assert.equal(ai.boostRecharging,false)
+    assert.equal(r.boostPads[0].cooldown,boostPadRespawn)
+
+    // Move trailing racer onto the consumed pad -> blocked while cooldown > 0
+    trailing.s=150
+    collectBoostPads(r,dt)
+    assert.equal(trailing.boost,0.3,'consumed pad must not refill second racer while on cooldown')
+    assert.equal(trailing.boostRecharging,true)
+
+    // Advance just shy of full respawn -> still unavailable
+    collectBoostPads(r,boostPadRespawn-0.1)
+    assert.ok(r.boostPads[0].cooldown>0)
+    assert.equal(trailing.boost,0.3)
+
+    // Complete respawn -> trailing racer picks it up and triggers a fresh cooldown
+    collectBoostPads(r,0.2)
+    assert.equal(trailing.boost,1)
+    assert.equal(trailing.boostRecharging,false)
+    assert.equal(r.boostPads[0].cooldown,boostPadRespawn)
+  }
 })

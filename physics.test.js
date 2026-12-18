@@ -100,7 +100,7 @@ test('landing off-angle from a ramp does not snap yaw or reset position',()=>{
 for(const assist of [true,false]){
   test((assist?'assisted':'natural')+' hold-to-boost pauses on release, resumes remaining fuel, and recharges over 10s after depletion',()=>{
     const r=newRace(circuits[0],0,assist),ref=newRace(circuits[0],0,assist)
-    r.time=1;r.drivers.length=1;ref.time=1;ref.drivers.length=1
+    r.time=1;r.drivers.length=1;r.boostPads=[];ref.time=1;ref.drivers.length=1;ref.boostPads=[]
     const p=r.drivers[0],q=ref.drivers[0]
     p.v=q.v=34
     assert.equal(p.boost,1)

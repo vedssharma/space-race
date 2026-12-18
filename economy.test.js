@@ -15,14 +15,16 @@ import {
 } from './src/economy.js'
 import { circuits, newRace, tick } from './src/race.js'
 
-test('race payouts award $10, $5, $3, $1 for 1st through 4th place', () => {
-  assert.deepEqual(payouts, { 1: 10, 2: 5, 3: 3, 4: 1 })
-  assert.equal(racePayout(1), 10)
-  assert.equal(racePayout(2), 5)
-  assert.equal(racePayout(3), 3)
-  assert.equal(racePayout(4), 1)
+test('race payouts award $15, $10, $6, $4, $2, $1 for 1st through 6th place', () => {
+  assert.deepEqual(payouts, { 1: 15, 2: 10, 3: 6, 4: 4, 5: 2, 6: 1 })
+  assert.equal(racePayout(1), 15)
+  assert.equal(racePayout(2), 10)
+  assert.equal(racePayout(3), 6)
+  assert.equal(racePayout(4), 4)
+  assert.equal(racePayout(5), 2)
+  assert.equal(racePayout(6), 1)
   assert.equal(racePayout(0), 0)
-  assert.equal(racePayout(5), 0)
+  assert.equal(racePayout(7), 0)
 })
 
 test('normalizeProgress clamps money, preserves starters, and rejects invalid equipped IDs', () => {
@@ -45,11 +47,13 @@ test('normalizeProgress clamps money, preserves starters, and rejects invalid eq
 
 test('awardRacePayout accumulates earnings across finishes', () => {
   const state = normalizeProgress({ money: 0 })
-  assert.deepEqual(awardRacePayout(state, 1), { earned: 10, balance: 10 })
-  assert.deepEqual(awardRacePayout(state, 2), { earned: 5, balance: 15 })
-  assert.deepEqual(awardRacePayout(state, 3), { earned: 3, balance: 18 })
-  assert.deepEqual(awardRacePayout(state, 4), { earned: 1, balance: 19 })
-  assert.equal(state.money, 19)
+  assert.deepEqual(awardRacePayout(state, 1), { earned: 15, balance: 15 })
+  assert.deepEqual(awardRacePayout(state, 2), { earned: 10, balance: 25 })
+  assert.deepEqual(awardRacePayout(state, 3), { earned: 6, balance: 31 })
+  assert.deepEqual(awardRacePayout(state, 4), { earned: 4, balance: 35 })
+  assert.deepEqual(awardRacePayout(state, 5), { earned: 2, balance: 37 })
+  assert.deepEqual(awardRacePayout(state, 6), { earned: 1, balance: 38 })
+  assert.equal(state.money, 38)
 })
 
 test('purchaseCosmetic enforces funds, deducts price, unlocks, and auto-equips', () => {
@@ -61,7 +65,7 @@ test('purchaseCosmetic enforces funds, deducts price, unlocks, and auto-equips',
   assert.equal(state.money, 3)
   assert.equal(isUnlocked(state, 'body', 'fire'), false)
 
-  awardRacePayout(state, 4) // +$1 -> $4
+  awardRacePayout(state, 6) // +$1 -> $4
   const bought = purchaseCosmetic(state, 'body', 'fire')
   assert.equal(bought.ok, true)
   assert.equal(bought.balance, 0)

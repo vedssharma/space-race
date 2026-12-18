@@ -1,6 +1,6 @@
 import { cars } from './race.js'
 
-export const payouts = { 1: 10, 2: 5, 3: 3, 4: 1 }
+export const payouts = { 1: 15, 2: 10, 3: 6, 4: 4, 5: 2, 6: 1 }
 
 export function racePayout(place) {
   return payouts[place] ?? 0

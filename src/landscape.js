@@ -2,6 +2,7 @@ import * as T from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {mesh,metal,box,batch} from './vehicle'
 import {clamp,rampRise} from './race'
+import {boostPadRespawn} from './boost.js'
 import {terrainHeight} from './tracks.js'
 import {getPlanet} from './planets.js'
 import {earthLocations,earthVisualsFor,cityBuildingTexture} from './earthThemes.js'
@@ -740,4 +741,66 @@ export function road(scene,t,rock,planet=getPlanet('moon')){
   mesh(scene,new T.PlaneGeometry(t.width*2,1.46),new T.MeshBasicMaterial({map:banner,side:T.DoubleSide}),end.x,6.6,end.z).rotation.y=-end.yaw
   batch(fixed)
   return moving
+}
+
+export function boostMarkers(scene,t){
+  const pads=t.boostPads||[]
+  if(!pads.length)return ()=>{}
+  const map=texture(128,256,(c,w,h)=>{
+    c.clearRect(0,0,w,h)
+    const g=c.createLinearGradient(0,0,0,h)
+    g.addColorStop(0,'rgba(56,217,255,0.12)')
+    g.addColorStop(0.5,'rgba(56,217,255,0.42)')
+    g.addColorStop(1,'rgba(56,217,255,0.12)')
+    c.fillStyle=g;c.fillRect(10,12,w-20,h-24)
+    c.fillStyle='#8cf0ff'
+    c.fillRect(10,12,7,h-24);c.fillRect(w-17,12,7,h-24)
+    for(let i=0;i<3;i++){
+      const y0=64+i*58
+      c.beginPath();c.moveTo(28,y0+28);c.lineTo(w/2,y0);c.lineTo(w-28,y0+28)
+      c.lineTo(w-28,y0+46);c.lineTo(w/2,y0+18);c.lineTo(28,y0+46);c.closePath()
+      c.fillStyle=i===0?'#ffffff':'#a8f4ff'
+      c.fill()
+    }
+  })
+  map.wrapS=map.wrapT=T.ClampToEdgeWrapping
+  const items=pads.map(pad=>{
+    const p=t.at(pad.s,pad.lane),y=t.height(pad.s),slope=Math.atan(t.grade(pad.s))
+    const baseMat=new T.MeshBasicMaterial({
+      map,color:new T.Color('#48e5ff').multiplyScalar(1.9),
+      transparent:true,opacity:.92,depthWrite:false,side:T.DoubleSide,toneMapped:false
+    })
+    const padMesh=new T.Mesh(new T.PlaneGeometry(pad.r*1.9,pad.r*2.35),baseMat)
+    padMesh.position.set(p.x,y+.045,p.z)
+    padMesh.rotation.set(-PI/2+slope,-p.yaw,0,'YXZ')
+    scene.add(padMesh)
+    const haloMat=new T.MeshBasicMaterial({
+      color:new T.Color('#38d9ff').multiplyScalar(2.2),
+      transparent:true,opacity:.65,blending:T.AdditiveBlending,depthWrite:false,side:T.DoubleSide,toneMapped:false
+    })
+    const halo=new T.Mesh(new T.RingGeometry(pad.r*.62,pad.r*.85,24),haloMat)
+    halo.position.set(p.x,y+.24,p.z)
+    halo.rotation.set(-PI/2+slope,-p.yaw,0,'YXZ')
+    scene.add(halo)
+    return {padMesh,baseMat,halo,haloMat,baseY:y}
+  })
+  return (racePads,time=0)=>{
+    for(let i=0;i<items.length;i++){
+      const it=items[i],cd=racePads?.[i]?.cooldown||0
+      if(cd>0){
+        const frac=1-Math.min(1,cd/boostPadRespawn)
+        it.halo.visible=false
+        it.baseMat.opacity=.14+.22*frac
+        it.baseMat.color.set('#38d9ff').multiplyScalar(.55)
+      }else{
+        const pulse=.88+.12*sin(time*5.5+i*1.1)
+        it.halo.visible=true
+        it.halo.position.y=it.baseY+.24+.09*sin(time*4.5+i)
+        it.halo.scale.setScalar(.94+.08*sin(time*5.5+i))
+        it.haloMat.opacity=.55*pulse
+        it.baseMat.opacity=.92
+        it.baseMat.color.set('#48e5ff').multiplyScalar(1.75+.35*pulse)
+      }
+    }
+  }
 }

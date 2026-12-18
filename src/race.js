@@ -4,9 +4,9 @@ import { chassis, hazardLane, project, solveContacts } from './contact.js'
 import {driftState,updateBrake,rotateSlide,measureDrift} from './drift.js'
 import {getPlanet} from './planets.js'
 import {routeFor,planetIndex} from './trackLayouts.js'
-import {boostDuration,boostRecharge,shouldAiBoost,stepBoost} from './boost.js'
+import {boostDuration,boostPadRespawn,boostRecharge,collectBoostPads,shouldAiBoost,stepBoost} from './boost.js'
 import {resolveRamps} from './ramps.js'
-export {hazardLane,boostDuration,boostRecharge}
+export {hazardLane,boostDuration,boostPadRespawn,boostRecharge}
 
 export const gravity = 1.62
 export const clamp = MathUtils.clamp
@@ -29,7 +29,7 @@ export function circuit(id,planetId='moon') {
   curve.arcLengthDivisions=3000
   const length=Math.round(curve.getLength())
   const baseWidth=[12,10,9,8.6,8.3,8.0,7.85,7.7,7.55][id]
-  const width=[14.5,13.0,12.0,11.5,11.1,10.7,10.4,10.1,9.8][id]
+  const width=[15.8,14.5,13.6,13.1,12.8,12.5,12.2,12.0,11.8][id]
   const pts=curve.getSpacedPoints(length)
   const wrap=s=>(s%length+length)%length
   for(let i=0;i<length;i++){
@@ -46,7 +46,7 @@ export function circuit(id,planetId='moon') {
   // Scan straight corridors per layout so no two worlds or tracks open with the same jump.
   let ramps
   if(planetId==='moon'&&id===0){
-    ramps=[[46,0,0.85,11.6,22],[439,5.2,0.22,5.0,11],[836,0,0.48,9.4,20]].map(([s,lane,rise,w,len])=>({s,lane,rise,w,len}))
+    ramps=[[46,0,0.85,13.0,22],[439,5.6,0.22,5.0,11],[836,0,0.48,10.6,20]].map(([s,lane,rise,w,len])=>({s,lane,rise,w,len}))
   }else{
     const targetCount=[3,3,4,4,5,5,5,5,6][id]
     const minStart=id===0?(150+pIdx*32):(165+((id*73+pIdx*113)%190))
@@ -143,7 +143,36 @@ export function circuit(id,planetId='moon') {
     const lane=id===0&&planetId==='moon'&&i===5?-7.6:(i%2?-1:1)*(i%3===0?1.7:baseWidth*(id<3?.49:.48))
     hazards.push({s,type,lane,r:type==='rock'?1.92:2.3})
   }
-  return {id,length,width,at,pts,height,grade,curveAt,ramps,hazards,gates:[12,16,20,22,24,26,28,30,32][id],
+  const boostPads=[]
+  const padCount=max(8,Math.round((length-200)/145))
+  const laneFracs=[-0.52,0,0.52,-0.28,0.28]
+  for(let i=0;i<padCount;i++){
+    let s=Math.round(130+(length-220)*i/max(1,padCount-1))
+    const hitRamp=ramps.find(r=>s>r.s-20&&s<r.s+r.len+26)
+    if(hitRamp)s=Math.round(hitRamp.s+hitRamp.len+28)
+    if(s<110||s>length-80)continue
+    if(ramps.some(r=>s>r.s-18&&s<r.s+r.len+22))continue
+    if(boostPads.some(p=>abs(p.s-s)<70))continue
+    let lane=laneFracs[(i+id+pIdx)%laneFracs.length]*(width-3.2)
+    const nearHazards=hazards.filter(h=>abs(h.s-s)<18)
+    const nearSlider=nearHazards.find(h=>h.type==='slider')
+    if(nearSlider){
+      const nudged=Math.round(nearSlider.s+22)
+      if(nudged<=length-80&&!ramps.some(r=>nudged>r.s-18&&nudged<r.s+r.len+22)&&!boostPads.some(p=>abs(p.s-nudged)<70)){
+        s=nudged
+      }else{
+        lane=(i%2?1:-1)*min(width-2.6,max(7.9,width-2.8))
+      }
+    }
+    for(const h of hazards){
+      if(abs(h.s-s)>=18||h.type==='slider')continue
+      if(abs(h.lane-lane)<h.r+3.0){
+        lane=(h.lane>0?-1:1)*min(width-3.2,max(2.8,width*0.42))
+      }
+    }
+    boostPads.push({id:boostPads.length,s,lane:Number(clamp(lane,-(width-2.8),width-2.8).toFixed(2)),r:2.3})
+  }
+  return {id,length,width,at,pts,height,grade,curveAt,ramps,hazards,boostPads,gates:[12,16,20,22,24,26,28,30,32][id],
     name:['Tranquility Run','Copernicus Ridge','Tycho Rift','Kepler Caldera','Mare Crisium','Shackleton Abyss','Aristarchus Spine','Orientale Trench','Aitken Singularity'][id],
     difficulty:['Rookie','Sport','Expert','Master','Pro','Legend','Apex','Titan','Mythic'][id]}
 }
@@ -164,10 +193,10 @@ export function gearLabel(d){return (d.air?d.wheelSpeed:d.v)<-.3?'R':'D'+d.gear}
 export function newRace(track,model=0,assist=true,mode='race',planetId='moon'){
   const solo=mode==='trial'
   const planet=typeof planetId==='object'&&planetId?planetId:getPlanet(planetId)
-  const race={track,assist,mode,planet,gravity:planet.gravity,time:-3,place:solo?1:4,bestAir:0,bestDrift:0,rotations:0,hits:0,boosts:0,topSpeed:0,notice:'',until:0}
-  const grid=solo?[model]:[model,1,2,0]
+  const race={track,assist,mode,planet,gravity:planet.gravity,time:-3,place:solo?1:6,bestAir:0,bestDrift:0,rotations:0,hits:0,boosts:0,topSpeed:0,notice:'',until:0,boostPads:(track.boostPads||[]).map(p=>({...p,cooldown:0}))}
+  const grid=solo?[model]:[model,1,2,0,3,4]
   race.drivers=grid.map((m,i)=>{
-    const s=[0,6,12,18][i],lane=[0,-4,4,-1.5][i]
+    const s=[0,6,10,14,18,22][i],lane=[0,-5.2,5.2,-1.8,2.4,-5.0][i]
     return {i,s,lane,...track.at(s,lane),v:0,side:0,vy:0,y:0,air:0,pitch:0,roll:0,
       spin:0,rotation:0,steer:0,deck:0,grade:0,roadSteer:0,missed:0,model:cars[m],gate:0,finish:0,...chassis(),...driftState(),bounce:0,travel:0,stuck:0,progressAt:s}
   })
@@ -223,18 +252,24 @@ function move(race,d,input){
   const bend=t.curveAt(d.s+speed*.35)
   let center=d.lane
   if(ai){
-    let ideal=[0,-4.6,4.6,0][i]+sin(d.s*.023+i)*1.2
+    let ideal=([0,-5.4,5.4,-1.8,2.4,-6.0][i]??0)+sin(d.s*.023+i)*1.2
     for(const other of race.drivers){
-      if(other===d||other.finish||other.missed||other.s<=d.s||other.s>d.s+21)continue
-      if(abs(other.lane-ideal)<2.65&&other.v<d.v+1.5)ideal=other.lane>0?-3.9:3.9
+      if(other===d||other.finish||other.missed||other.s<=d.s||other.s>d.s+30)continue
+      if(abs(other.lane-ideal)<3.2&&other.v<d.v+2){
+        const shift=other.lane>0?other.lane-5.2:other.lane+5.2
+        ideal=clamp(shift,-(t.width-2.6),t.width-2.6)
+      }
     }
     const maxBend=Math.max(...[0,18,36,54].map(k=>abs(t.curveAt(d.s+k))))
     const grip=race.assist?m.grip:g*1.28
-    const paceLimit=(34+min(20,3*t.id)+(3-i)*2.35)*(1+.045*sin(time*.6+i))
+    const paceBonus=[0,4.7,3.4,2.2,1.1,0][i]??0
+    const paceLimit=(34+min(20,3*t.id)+paceBonus)*(1+.045*sin(time*.6+i))
     let safetyLimit=sqrt(grip*(race.assist?1.24:.91)/max(.0001,maxBend))
+    let nearHazard=false
     for(const h of t.hazards){
       const dist=h.s-d.s
       if(dist < -6 || dist>74)continue
+      nearHazard=true
       if(race.assist){
         const loc=hazardLane(h,time+dist/max(speed,8))
         if(abs(loc-ideal)<4.6)ideal=loc>0?-4.5:4.5
@@ -255,6 +290,15 @@ function move(race,d,input){
           ideal=side*max(5.6-abs(h.lane),side*ideal)
         }
       }
+    }
+    if(race.assist&&!nearHazard&&(d.boostRecharging||d.boost<0.65)&&race.boostPads?.length){
+      let bestPad=null,bestDist=55
+      for(const pad of race.boostPads){
+        if(pad.cooldown>0)continue
+        const dist=pad.s-d.s
+        if(dist>=6&&dist<bestDist&&abs(pad.lane-ideal)<4.8){bestDist=dist;bestPad=pad}
+      }
+      if(bestPad)ideal=bestPad.lane
     }
     if(t.id>=3)ideal=clamp(ideal,-(t.width-2.6),t.width-2.6)
     center-=ideal
@@ -314,7 +358,7 @@ function move(race,d,input){
     d.wheelSlip=clamp(slipDemand/max(1,grip),0,1)
     let yawRate
     if(assisted){
-      const correction=clamp(-center*(ai?.045:.008),-.46,.46)
+      const correction=clamp(-center*(ai?.045:.012),-.46,.46)
       // Scale the response to short keyboard taps at race speed. Full lock
       // remains available at low speed and the handbrake has its own yaw model.
       const lock=.16+.37/(1+speed*.07)
@@ -471,6 +515,7 @@ export function tick(race,input){
   const ds=race.drivers
   for(const d of ds)if(!d.finish)move(race,d,input)
   solveContacts(race)
+  collectBoostPads(race,step)
   const t=race.track
   for(const d of ds)if(!d.finish&&!d.missed){
     d.deck=t.height(d.s);d.grade=t.grade(d.s)

@@ -37,7 +37,8 @@ test('Time Trials mode spawns only the player car with no rivals', () => {
     assert.equal(trial.drivers[0].lane, 0)
 
     const standard = newRace(track, 1, true, 'race')
-    assert.equal(standard.drivers.length, 4)
+    assert.equal(standard.drivers.length, 6)
+    assert.equal(standard.place, 6)
     assert.equal(standard.mode, 'race')
   }
 })
