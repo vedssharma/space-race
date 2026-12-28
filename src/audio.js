@@ -2,6 +2,7 @@ import idleUrl from './assets/idle.wav'
 import engineUrl from './assets/engine.wav'
 
 import {clamp,mix} from './mix.js'
+import {MusicEngine} from './music.js'
 const smooth=(param,value,t,time=.045)=>{
   if(param&&Number.isFinite(value)&&Number.isFinite(t)&&Number.isFinite(time)){
     param.setTargetAtTime(value,t,time)
@@ -11,6 +12,10 @@ const smooth=(param,value,t,time=.045)=>{
 export class AudioBus{
   constructor(){
     this.enabled=true
+    this.musicEnabled=true
+    this.sfxVolume=1
+    this.musicVolume=1
+    this.music=new MusicEngine()
     this.banks=[]
     this.layers={}
     this.fx={}
@@ -23,11 +28,19 @@ export class AudioBus{
     const AudioCtx=typeof window!=='undefined'&&(window.AudioContext||window.webkitAudioContext)
     if(!AudioCtx)return
     if(this.ctx){
-      if(this.ctx.state!=='running')this.ctx.resume?.().catch(()=>{})
+      if(this.ctx.state!=='running'){
+        this.ctx.resume?.().then(()=>this.music.setEnabled(this.enabled&&this.musicEnabled)).catch(()=>{})
+      }
+      this.music.setEnabled(this.enabled&&this.musicEnabled)
       return
     }
     const c=this.ctx=new AudioCtx()
-    if(c.state!=='running')c.resume?.().catch(()=>{})
+    c.onstatechange=()=>{
+      if(c.state==='running'&&this.enabled&&this.musicEnabled)this.music.setEnabled(true)
+    }
+    if(c.state!=='running'){
+      c.resume?.().then(()=>this.music.setEnabled(this.enabled&&this.musicEnabled)).catch(()=>{})
+    }
     this.level=c.createGain();this.level.gain.value=0
     const limiter=c.createDynamicsCompressor()
     limiter.threshold.value=-13;limiter.knee.value=12;limiter.ratio.value=5;limiter.attack.value=.004
@@ -40,6 +53,12 @@ export class AudioBus{
     }else{
       this.level.connect(limiter).connect(ceiling).connect(c.destination)
     }
+    const musicLimiter=c.createDynamicsCompressor()
+    musicLimiter.threshold.value=-10;musicLimiter.knee.value=10;musicLimiter.ratio.value=3;musicLimiter.attack.value=.006
+    musicLimiter.connect(ceiling)
+    this.music.attach(c,musicLimiter)
+    this.music.setVolume(this.musicVolume)
+    this.music.setEnabled(this.enabled&&this.musicEnabled)
     this.motor=c.createBiquadFilter()
     this.motor.type='lowpass';this.motor.Q.value=.25;this.motor.connect(this.level)
     const make=(length,sample)=>{
@@ -97,15 +116,44 @@ export class AudioBus{
       })
     }
   }
+  setMusic(state){
+    this.music.setState(state)
+  }
+  setMusicEnabled(flag){
+    this.musicEnabled=Boolean(flag)
+    this.music.setEnabled(this.enabled&&this.musicEnabled)
+  }
+  setSfxVolume(v){
+    const n=Number(v)
+    this.sfxVolume=Math.max(0,Math.min(1,Number.isFinite(n)?n:1))
+    if(this.ctx&&this.level){
+      smooth(this.level.gain,this.enabled&&this.driver?.85*this.sfxVolume:0,this.ctx.currentTime,.03)
+    }
+  }
+  setMusicVolume(v){
+    const n=Number(v)
+    this.musicVolume=Math.max(0,Math.min(1,Number.isFinite(n)?n:1))
+    this.music.setVolume(this.musicVolume)
+  }
+  syncEnabled(enabled=this.enabled){
+    this.enabled=Boolean(enabled)
+    if(!this.enabled&&this.ctx&&this.level){
+      smooth(this.level.gain,0,this.ctx.currentTime,.018)
+    }
+    this.music.setEnabled(this.enabled&&this.musicEnabled)
+  }
+  stop(){
+    this.music.stop()
+  }
   beep(hz,duration=.12){
-    if(!this.enabled)return
+    if(!this.enabled||this.sfxVolume<=0)return
     if(!this.ctx)this.start()
     const c=this.ctx
     if(!c)return
     const playTone=()=>{
       const t=c.currentTime
       const tone=c.createOscillator(),gain=c.createGain()
-      tone.frequency.value=hz;gain.gain.setValueAtTime(.09,t)
+      tone.frequency.value=hz;gain.gain.setValueAtTime(.09*this.sfxVolume,t)
       gain.gain.exponentialRampToValueAtTime(.0001,t+duration)
       tone.connect(gain).connect(this.meter||c.destination);tone.start();tone.stop(t+duration)
     }
@@ -132,7 +180,7 @@ export class AudioBus{
     if(!d||!this.enabled){smooth(this.level.gain,0,t,.018);return}
     if(c.state!=='running')c.resume?.().catch(()=>{})
     if(d!==this.driver){this.driver=d;this.hit=null;this.pickup=d.boostPickup||null;this.gear=d.gear;this.landing=0;this.boosting=false}
-    smooth(this.level.gain,.85,t)
+    smooth(this.level.gain,.85*this.sfxVolume,t)
     const m=mix(d)
     smooth(this.motor.frequency,m.filter,t,.072)
     for(const {amp,source,name} of this.banks){
@@ -174,13 +222,23 @@ export class AudioBus{
         rms=Math.sqrt(sum/n)
       }
     }
+    const ms=this.music?.status?.()
     return {
       enabled:!!this.enabled,
       state:this.ctx?.state??'uninitialized',
       currentTime:this.ctx?.currentTime??0,
       banks:this.banks.length,
       gain:this.level?.gain.value??0,
-      rms
+      sfxVolume:this.sfxVolume,
+      musicVolume:this.musicVolume,
+      rms,
+      musicEnabled:!!this.musicEnabled,
+      musicPlaying:!!this.music?.playing,
+      musicMode:this.music?.state?.mode??'menu',
+      musicPlanet:this.music?.state?.planet??'moon',
+      musicTrack:this.music?.state?.track??0,
+      musicSong:ms?.songId??'moon-0',
+      musicBpm:ms?.bpm??124
     }
   }
 }

@@ -211,7 +211,8 @@ function particles(scene,boostSpec,planet=getPlanet('moon'),trackId=0){
         lastPickups.set(d,d.boostPickup.time)
         for(let i=0;i<20;i++){
           const ang=i/20*PI*2+Math.random()*.2,spd=3.5+Math.random()*5.5
-          emit(boostTrail,d.x+cos(ang)*.9,d.deck+d.y+.45,d.z+sin(ang)*.9,d.deck,cos(ang)*spd,2.2+Math.random()*3.2,sin(ang)*spd,rivalParticleCol)
+          const col=!d.i?(boostSpec?.style==='rainbow'?tmpCol.setHSL((now*.55+i/20)%1,.95,.62):playerParticleCol):rivalParticleCol
+          emit(boostTrail,d.x+cos(ang)*.9,d.deck+d.y+.45,d.z+sin(ang)*.9,d.deck,cos(ang)*spd,2.2+Math.random()*3.2,sin(ang)*spd,col)
         }
       }
       if(!d.air&&!d.finish&&(Math.abs(d.v)>3||(d.wheelSlip||0)>.15)){
@@ -284,11 +285,12 @@ export class View{
   constructor(canvas){
     this.renderer=new T.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'})
     this.renderer.shadowMap.enabled=true
-    this.renderer.shadowMap.type=T.PCFSoftShadowMap
+    this.renderer.shadowMap.type=T.PCFShadowMap
     this.renderer.toneMapping=T.ACESFilmicToneMapping
     this.renderer.toneMappingExposure=1.06
     this.camera=new T.PerspectiveCamera(59,1,.08,2650)
     this.camLag=0;this.camLat=0
+    this.garageOrbit={yaw:1,pitch:.12,lastDrag:-10}
     try{
       const rt=new T.WebGLRenderTarget(1,1,{type:T.HalfFloatType,samples:4})
       this.composer=new EffectComposer(this.renderer,rt)
@@ -336,7 +338,7 @@ export class View{
       if(o.isInstancedMesh)o.dispose()
     })
     trash.forEach(r=>r?.dispose())
-    this.scene=null;this.cars=null;this.preview=null;this.moving=null;this.boostPads=null;this.chips=null;this.dust=null;this.traces=null;this.headlight=null;this.beams=null;this.jetLight=null;this.garageJetLight=null;this.boostPreview=false;this.boostSpec=null
+    this.scene=null;this.cars=null;this.ghost=null;this.preview=null;this.moving=null;this.boostPads=null;this.chips=null;this.dust=null;this.traces=null;this.headlight=null;this.beams=null;this.jetLight=null;this.garageJetLight=null;this.boostPreview=false;this.boostSpec=null
   }
   makeScene(withSky=true,planet=null,trackId=0){
     this.clear()
@@ -355,9 +357,19 @@ export class View{
     scene.add(sun,sun.target)
     return scene
   }
+  dragGarage(dx,dy){
+    this.garageOrbit.yaw-=dx*.009
+    this.garageOrbit.pitch=clamp(this.garageOrbit.pitch+dy*.006,-.25,.55)
+    this.garageOrbit.lastDrag=performance.now()*.001
+  }
   garage(spec,look,previewBoost=false){
     const scene=this.makeScene(false)
     this.boostPreview=previewBoost;this.boostSpec=look?.boost||null
+    this.garageOrbit.lastDrag=-10
+    if(previewBoost){
+      this.garageOrbit.yaw=PI-.42
+      this.garageOrbit.pitch=.04
+    }
     scene.fog=new T.FogExp2(0x0a0c11,.032)
     scene.environment=studioEnvironment(this.renderer)
     scene.environmentIntensity=.95
@@ -393,8 +405,15 @@ export class View{
         if(this.boostSpec?.style==='rainbow')this.garageJetLight.color.setHSL((time*.55)%1,.95,.6)
       }
     }
-    const ang=this.boostPreview?PI-.42+.38*sin(time*.34):time*.22+1
-    camera.position.set(r*sin(ang),this.boostPreview?1.95:2.25,-r*cos(ang))
+    if(time-this.garageOrbit.lastDrag>2.5){
+      if(!this.boostPreview)this.garageOrbit.yaw+=.003
+      else{
+        const swayAng=PI-.42+.38*sin(time*.34)
+        this.garageOrbit.yaw+=Math.atan2(sin(swayAng-this.garageOrbit.yaw),cos(swayAng-this.garageOrbit.yaw))*.04
+      }
+    }
+    const ang=this.garageOrbit.yaw
+    camera.position.set(r*sin(ang),(this.boostPreview?1.95:2.1)+this.garageOrbit.pitch*3.0,-r*cos(ang))
     camera.fov=aspect<1.1?45:41;camera.updateProjectionMatrix();camera.lookAt(0,this.boostPreview?.68:.74,this.boostPreview?.55:0)
     const offX=innerWidth<740?0:-innerWidth*(aspect<1.1?.085:.16)
     const offY=innerWidth<740?innerHeight*.19:aspect<1.1?-innerHeight*.05:0
@@ -428,6 +447,28 @@ export class View{
       scene.add(car.root,car.shade)
       return car
     })
+    if(race.mode==='trial'){
+      this.ghost=vehicle(race.drivers[0].model,'#38d9ff','PB')
+      const ghostMat=new T.MeshStandardMaterial({color:0x38d9ff,emissive:0x1a9cff,emissiveIntensity:.75,transparent:true,opacity:.32,depthWrite:false,roughness:.25})
+      const oldMats=new Set()
+      this.ghost.root.traverse(o=>{
+        if(o.isMesh&&o.material){
+          if(Array.isArray(o.material))o.material.forEach(m=>oldMats.add(m))
+          else oldMats.add(o.material)
+          o.material=ghostMat
+        }
+      })
+      oldMats.forEach(m=>{
+        for(const key of ['map','normalMap','bumpMap','roughnessMap'])m[key]?.dispose()
+        m.dispose()
+      })
+      this.ghost.root.visible=false
+      this.ghost.shade.visible=false
+      this.ghost.shade.geometry?.dispose()
+      this.ghost.shade.material?.map?.dispose()
+      this.ghost.shade.material?.dispose()
+      scene.add(this.ghost.root)
+    }
     const headlight=this.headlight=new T.SpotLight(0xf3f7ff,22,78,.56,.65,1.3)
     scene.add(headlight,headlight.target)
     this.jetLight=new T.PointLight(this.boostSpec?.light||0x66ccff,0,24,1.4)
@@ -454,10 +495,18 @@ export class View{
   draw(race,dt,mode,lookBack=false){
     const d=race.drivers[0],t=race.track,c=this.camera
     this.cars.forEach((car,i)=>{
-      car.root.visible=i===0?true:!race.drivers[i].finish
+      car.root.visible=i===0?true:(!race.drivers[i].finish||race.time-race.drivers[i].finish<4.2)
       car.shade.visible=car.root.visible
       car.update(race.drivers[i])
     })
+    if(this.ghost){
+      const gp=race.ghostPose
+      if(gp){
+        this.ghost.root.visible=true
+        this.ghost.root.position.set(gp.x,gp.y,gp.z)
+        this.ghost.root.rotation.set(0,-gp.yaw,0,'YXZ')
+      }else this.ghost.root.visible=false
+    }
     if(this.headlight){
       const on=this.quality!=='Low'&&d.zones.front<.75
       this.headlight.visible=on

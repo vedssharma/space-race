@@ -1,6 +1,8 @@
 import { getCosmetic, isUnlocked, normalizeProgress } from './economy.js'
 
 const DAY_MS = 86400000
+const trackKey = (planetId, trackId) => `${planetId || 'moon'}:${trackId}`
+const normTrackEntry = v => typeof v === 'string' && v.includes(':') ? v : `moon:${v}`
 
 export function dayKey(now = new Date()) {
   const y = now.getFullYear()
@@ -128,8 +130,8 @@ export function normalizeChallenges(state, now = new Date()) {
     ttRuns: Number(ch.stats.ttRuns) || 0,
     ttRecordsBeaten: Number(ch.stats.ttRecordsBeaten) || 0,
     tranquilitySub45: Boolean(ch.stats.tranquilitySub45),
-    ttTracks: Array.isArray(ch.stats.ttTracks) ? [...new Set(ch.stats.ttTracks)] : [],
-    winTracks: Array.isArray(ch.stats.winTracks) ? [...new Set(ch.stats.winTracks)] : [],
+    ttTracks: Array.isArray(ch.stats.ttTracks) ? [...new Set(ch.stats.ttTracks.map(normTrackEntry))] : [],
+    winTracks: Array.isArray(ch.stats.winTracks) ? [...new Set(ch.stats.winTracks.map(normTrackEntry))] : [],
     bestAir: Number(ch.stats.bestAir) || 0,
     bestDrift: Number(ch.stats.bestDrift) || 0,
     bestSpeedKmh: Number(ch.stats.bestSpeedKmh) || 0
@@ -148,7 +150,7 @@ export function normalizeChallenges(state, now = new Date()) {
     ch.weekly = { key: wk, progress: {}, tracks: [], claimed: [] }
   }
   if (!ch.weekly.progress || typeof ch.weekly.progress !== 'object') ch.weekly.progress = {}
-  if (!Array.isArray(ch.weekly.tracks)) ch.weekly.tracks = []
+  ch.weekly.tracks = Array.isArray(ch.weekly.tracks) ? [...new Set(ch.weekly.tracks.map(normTrackEntry))] : []
   if (!Array.isArray(ch.weekly.claimed)) ch.weekly.claimed = []
   return ch
 }
@@ -207,17 +209,19 @@ export function recordRunForChallenges(state, run, now = new Date()) {
   const ch = normalizeChallenges(state, now)
   const st = ch.stats
   const isTrial = run.mode === 'trial'
+  const planetId = run.planetId || 'moon'
+  const key = trackKey(planetId, run.trackId)
   if (!isTrial && run.place === 1) {
     st.raceWins++
-    if (!st.winTracks.includes(run.trackId)) st.winTracks.push(run.trackId)
+    if (!st.winTracks.includes(key)) st.winTracks.push(key)
   }
   if (run.damage < 0.10) st.cleanRuns10++
   if (run.damage <= 0.001) st.zeroDamageRuns++
   if (isTrial) {
     st.ttRuns++
     if (run.beatRecord) st.ttRecordsBeaten++
-    if (run.trackId === 0 && run.finishTime < 45) st.tranquilitySub45 = true
-    if (!st.ttTracks.includes(run.trackId)) st.ttTracks.push(run.trackId)
+    if (planetId === 'moon' && run.trackId === 0 && run.finishTime < 45) st.tranquilitySub45 = true
+    if (!st.ttTracks.includes(key)) st.ttTracks.push(key)
   }
   st.bestAir = Math.max(st.bestAir, run.bestAir || 0)
   st.bestDrift = Math.max(st.bestDrift, run.bestDrift || 0)
@@ -229,7 +233,7 @@ export function recordRunForChallenges(state, run, now = new Date()) {
   }
   for (const def of getWeeklyChallenges(now)) {
     if (def.id === 'w_tracks_3') {
-      if (!ch.weekly.tracks.includes(run.trackId)) ch.weekly.tracks.push(run.trackId)
+      if (!ch.weekly.tracks.includes(key)) ch.weekly.tracks.push(key)
       ch.weekly.progress[def.id] = Math.min(def.target, ch.weekly.tracks.length)
     } else {
       const prev = Number(ch.weekly.progress[def.id]) || 0

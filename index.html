@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#090a0b">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 52 40'%3E%3Cpath fill='%23ff5726' d='M46 3A20 20 0 1 0 44 36A17 17 0 0 1 46 3Z'/%3E%3Cpath fill='%23ff5726' d='M2 16L51 7L42 16L0 20ZM5 22L42 19L34 26L8 25Z'/%3E%3C/svg%3E">
   <title>SELENE — Solar Rush</title>
   <link rel="stylesheet" href="/src/style.css">
 </head>
@@ -45,7 +46,7 @@
         <div><small>Checkpoint</small><b id="checkpoint"></b></div>
         <div><small>Time</small><b id="timer"></b></div>
       </div>
-      <div class="race-tools"><strong id="race-title"></strong><button id="pause" aria-label="Pause race">Ⅱ</button></div>
+      <div class="race-tools"><strong id="race-title"></strong><button id="touch-cam" class="touch-tool" aria-label="Cycle camera" title="Camera (C)">CAM</button><button id="touch-rear" class="touch-tool" data-key="KeyB" aria-label="Look back" title="Rear view (B)">REAR</button><button id="touch-recover" class="touch-tool" aria-label="Recover car" title="Recover (R)">REC</button><button id="pause" aria-label="Pause race">Ⅱ</button></div>
     </div>
     <div id="progress"><i></i></div>
     <div id="condition" aria-label="Vehicle damage">
@@ -60,6 +61,7 @@
     </div>
     <div id="countdown"></div>
     <div id="stunt"></div><div id="drift" hidden></div>
+    <div id="split-delta" hidden></div>
     <div class="hud-bottom">
       <canvas id="minimap" width="320" height="256" aria-label="Track map"></canvas>
       <div class="driving-help"><kbd>WASD</kbd> Drive <kbd>Shift</kbd> Drift <kbd>Space</kbd> Brake <kbd>Hold LMB</kbd> Jet Boost <kbd>R</kbd> Recover <kbd>C</kbd> Camera <kbd>B</kbd> Rear</div>

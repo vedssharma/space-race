@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {chassis} from './src/contact.js'
 import {boostDuration,boostPadRespawn,boostRecharge,collectBoostPads,shouldAiBoost,stepBoost,boostHudState} from './src/boost.js'
+import {isInRampNoPadZone} from './src/boostPads.js'
 import {circuits,getCircuits,newRace,tick,step} from './src/race.js'
 import {planets} from './src/planets.js'
 
@@ -20,7 +21,7 @@ test('chassis initializes boostRecharging to false alongside boost state',()=>{
   assert.equal(c.boostFlame,0)
 })
 
-test('partial hold burns charge proportionally (~0.5s leaves ~72%) and releasing pauses drain without triggering recharge',()=>{
+test('partial hold burns charge proportionally (~0.5s leaves ~72%) and releasing starts smooth recharge usable anytime',()=>{
   const race=makeRace()
   const d=makeDriver()
   const dt=1/120
@@ -32,21 +33,31 @@ test('partial hold burns charge proportionally (~0.5s leaves ~72%) and releasing
   assert.equal(Math.round(d.boost*100),72)
   assert.ok(d.boostFlame>0.9)
 
-  const pausedCharge=d.boost
+  const afterBurn=d.boost
   for(let n=0;n<120;n++)stepBoost(race,d,{boost:false},dt)
   assert.equal(d.boosting,false)
-  assert.equal(d.boostRecharging,false)
-  assert.equal(d.boost,pausedCharge)
+  assert.equal(d.boostRecharging,true)
+  assert.ok(Math.abs(d.boost-(afterBurn+1/boostRecharge))<1e-9)
   assert.ok(d.boostFlame<0.35)
+
+  // Can re-fire immediately while still charging
+  const midCharge=d.boost
+  stepBoost(race,d,{boost:true},dt)
+  assert.equal(d.boosting,true)
+  assert.equal(d.boostRecharging,false)
+  assert.equal(race.boosts,2)
+  assert.ok(Math.abs(d.boost-(midCharge-dt/boostDuration))<1e-9)
 })
 
-test('re-holding consumes remaining charge seamlessly across multiple bursts',()=>{
+test('re-holding mid-recharge immediately fires and resumes recharging on release across multiple bursts',()=>{
   const race=makeRace()
   const d=makeDriver()
   const dt=1/120
 
   for(let n=0;n<60;n++)stepBoost(race,d,{boost:true},dt)
   stepBoost(race,d,{boost:false},dt)
+  assert.equal(d.boosting,false)
+  assert.equal(d.boostRecharging,true)
   const afterFirstBurst=d.boost
 
   for(let n=0;n<60;n++)stepBoost(race,d,{boost:true},dt)
@@ -58,15 +69,17 @@ test('re-holding consumes remaining charge seamlessly across multiple bursts',()
   stepBoost(race,d,{boost:false},dt)
   const afterSecondBurst=d.boost
   assert.equal(d.boosting,false)
-  assert.equal(d.boost,afterSecondBurst)
+  assert.equal(d.boostRecharging,true)
+  assert.ok(d.boost>afterSecondBurst-dt/boostRecharge-1e-9)
 
   for(let n=0;n<60;n++)stepBoost(race,d,{boost:true},dt)
   assert.equal(race.boosts,3)
   assert.equal(d.boosting,true)
+  assert.equal(d.boostRecharging,false)
   assert.ok(d.boost>0&&d.boost<0.2)
 })
 
-test('reaching 0 enters 10s recharge, ignores input.boost during recharge, and resets when full',()=>{
+test('reaching 0 locks continuous hold against stutter, recharges 0->100% in 10s, and allows re-firing mid-recharge after release',()=>{
   const race=makeRace()
   const d=makeDriver()
   const dt=1/120
@@ -76,12 +89,14 @@ test('reaching 0 enters 10s recharge, ignores input.boost during recharge, and r
   assert.equal(d.boost,0)
   assert.equal(d.boosting,false)
   assert.equal(d.boostRecharging,true)
+  assert.equal(d.boostEmptyLock,true)
   assert.equal(race.boosts,1)
 
-  // Holding boost during recharge is ignored and takes full 10s (1200 ticks)
+  // Holding boost continuously during recharge is locked against stutter and takes full 10s (1200 ticks)
   for(let n=0;n<600;n++)stepBoost(race,d,{boost:true},dt)
   assert.equal(d.boosting,false)
   assert.equal(d.boostRecharging,true)
+  assert.equal(d.boostEmptyLock,true)
   assert.equal(race.boosts,1)
   assert.ok(Math.abs(d.boost-0.5)<1e-6)
 
@@ -89,22 +104,58 @@ test('reaching 0 enters 10s recharge, ignores input.boost during recharge, and r
   assert.equal(d.boostRecharging,true)
   assert.ok(d.boost<1)
 
-  // 1200th tick completes recharge and resets boostRecharging
+  // 1200th tick completes recharge and clears boostRecharging + boostEmptyLock
   stepBoost(race,d,{boost:true},dt)
   assert.equal(d.boost,1)
   assert.equal(d.boostRecharging,false)
+  assert.equal(d.boostEmptyLock,false)
   assert.equal(d.boosting,false)
 
-  // Next tick can fire boost again
+  // Next tick can fire boost again even without releasing
   stepBoost(race,d,{boost:true},dt)
   assert.equal(d.boosting,true)
   assert.equal(race.boosts,2)
   assert.ok(d.boost<1)
+
+  // Drain to 0 again, release, recharge to ~25%, then press boost to immediately consume partial charge
+  for(let n=0;n<215;n++)stepBoost(race,d,{boost:true},dt)
+  assert.equal(d.boost,0)
+  assert.equal(d.boostEmptyLock,true)
+  assert.equal(d.boostRecharging,true)
+
+  for(let n=0;n<300;n++)stepBoost(race,d,{boost:false},dt)
+  assert.equal(d.boostEmptyLock,false)
+  assert.equal(d.boostRecharging,true)
+  assert.ok(Math.abs(d.boost-0.25)<1e-6)
+
+  const partialCharge=d.boost
+  for(let n=0;n<30;n++)stepBoost(race,d,{boost:true},dt)
+  assert.equal(d.boosting,true)
+  assert.equal(d.boostRecharging,false)
+  assert.equal(race.boosts,3)
+  assert.ok(Math.abs(d.boost-(partialCharge-0.25/boostDuration))<1e-9)
+
+  // Releasing resumes recharging smoothly
+  const afterPartialBurn=d.boost
+  for(let n=0;n<60;n++)stepBoost(race,d,{boost:false},dt)
+  assert.equal(d.boosting,false)
+  assert.equal(d.boostRecharging,true)
+  assert.ok(Math.abs(d.boost-(afterPartialBurn+0.5/boostRecharge))<1e-9)
+
+  // Collecting a boost pad while empty-locked clears boostEmptyLock so holding boost fires immediately
+  d.boost=0;d.boostRecharging=true;d.boostEmptyLock=true;d.s=150;d.lane=0
+  const padRace={time:4,boostPads:[{id:0,s:150,lane:0,r:2.3,cooldown:0}],drivers:[d],boosts:race.boosts}
+  collectBoostPads(padRace,dt)
+  assert.equal(d.boost,1)
+  assert.equal(d.boostRecharging,false)
+  assert.equal(d.boostEmptyLock,false)
+  stepBoost(padRace,d,{boost:true},dt)
+  assert.equal(d.boosting,true)
 })
 
-test('missed driver continues in-progress recharge without starting boost and decays flame',()=>{
+test('missed driver recharges toward 100% whenever boost < 1 without starting boost and decays flame',()=>{
   const race=makeRace()
-  const d=makeDriver({missed:1.5,boost:0.2,boosting:true,boostRecharging:true,boostFlame:0.8})
+  const d=makeDriver({missed:1.5,boost:0.2,boosting:true,boostRecharging:true,boostEmptyLock:true,boostFlame:0.8})
   const dt=1/120
 
   for(let n=0;n<60;n++)stepBoost(race,d,{boost:true},dt)
@@ -114,12 +165,19 @@ test('missed driver continues in-progress recharge without starting boost and de
   assert.ok(Math.abs(d.boost-(0.2+0.5/boostRecharge))<1e-9)
   assert.ok(d.boostFlame<0.8*Math.exp(-0.5*12)+1e-9)
 
-  // Missed driver not recharging does not recharge and cannot boost
-  const dPaused=makeDriver({missed:1,boost:0.5,boosting:false,boostRecharging:false,boostFlame:0.5})
-  stepBoost(race,dPaused,{boost:true},dt)
-  assert.equal(dPaused.boost,0.5)
-  assert.equal(dPaused.boosting,false)
-  assert.equal(dPaused.boostRecharging,false)
+  // Missed driver with boost < 1 and boostRecharging false still recharges toward 100%
+  const dPartial=makeDriver({missed:1,boost:0.5,boosting:false,boostRecharging:false,boostFlame:0.5})
+  for(let n=0;n<60;n++)stepBoost(race,dPartial,{boost:true},dt)
+  assert.equal(dPartial.boosting,false)
+  assert.equal(dPartial.boostRecharging,true)
+  assert.ok(Math.abs(dPartial.boost-(0.5+0.5/boostRecharge))<1e-9)
+
+  // Missed driver finishing recharge clears boostRecharging and boostEmptyLock
+  const dAlmostFull=makeDriver({missed:1,boost:0.9999,boosting:false,boostRecharging:true,boostEmptyLock:true,boostFlame:0.1})
+  stepBoost(race,dAlmostFull,{boost:true},dt)
+  assert.equal(dAlmostFull.boost,1)
+  assert.equal(dAlmostFull.boostRecharging,false)
+  assert.equal(dAlmostFull.boostEmptyLock,false)
 })
 
 test('player boost input does not trigger AI, and countdown/finished drivers cannot boost',()=>{
@@ -153,7 +211,7 @@ test('player boost input does not trigger AI, and countdown/finished drivers can
   assert.equal(r3.boosts,0)
 })
 
-test('AI stepBoost uses identical fuel, pause, and 10s recharge mechanics without incrementing race.boosts',()=>{
+test('AI stepBoost uses identical continuous recharge and mid-recharge firing mechanics without incrementing race.boosts',()=>{
   const race=makeRace()
   const ai=makeDriver({i:1})
   const dt=1/120
@@ -164,21 +222,30 @@ test('AI stepBoost uses identical fuel, pause, and 10s recharge mechanics withou
   assert.equal(race.boosts,0)
   assert.ok(Math.abs(ai.boost-(1-0.5/boostDuration))<1e-9)
 
-  const pausedCharge=ai.boost
+  const afterBurst=ai.boost
   for(let n=0;n<60;n++)stepBoost(race,ai,{aiBoost:false},dt)
   assert.equal(ai.boosting,false)
-  assert.equal(ai.boostRecharging,false)
-  assert.equal(ai.boost,pausedCharge)
+  assert.equal(ai.boostRecharging,true)
+  assert.ok(Math.abs(ai.boost-(afterBurst+0.5/boostRecharge))<1e-9)
 
-  for(let n=0;n<156;n++)stepBoost(race,ai,{aiBoost:true},dt)
+  // Re-engaging aiBoost mid-recharge immediately fires until empty
+  const midCharge=ai.boost
+  stepBoost(race,ai,{aiBoost:true},dt)
+  assert.equal(ai.boosting,true)
+  assert.equal(ai.boostRecharging,false)
+  assert.ok(Math.abs(ai.boost-(midCharge-dt/boostDuration))<1e-9)
+
+  for(let n=0;n<216&&ai.boost>0;n++)stepBoost(race,ai,{aiBoost:true},dt)
   assert.equal(ai.boost,0)
   assert.equal(ai.boosting,false)
   assert.equal(ai.boostRecharging,true)
+  assert.equal(ai.boostEmptyLock,true)
   assert.equal(race.boosts,0)
 
   for(let n=0;n<1200;n++)stepBoost(race,ai,{aiBoost:true},dt)
   assert.equal(ai.boost,1)
   assert.equal(ai.boostRecharging,false)
+  assert.equal(ai.boostEmptyLock,false)
   assert.equal(ai.boosting,false)
 
   stepBoost(race,ai,{aiBoost:true},dt)
@@ -212,7 +279,8 @@ test('shouldAiBoost fires on clear acceleration opportunities and holds back in 
     assert.equal(shouldAiBoost(r,ai,ctx),true)
   }
 
-  // Airborne, countdown, finished, recharging: suppressed
+  // Airborne, countdown, finished, empty, or insufficient inactive partial charge: suppressed
+  // Recharging with >= 0.25 charge (and active with > 0): allowed
   {
     const {r,ai}=makeAiRace(true)
     const ctx={here:straightPose,laneErr:0,grip:ai.model.grip,paceLimit:45,safetyLimit:60,maxSpeed:ai.model.speed}
@@ -222,7 +290,15 @@ test('shouldAiBoost fires on clear acceleration opportunities and holds back in 
     assert.equal(shouldAiBoost(r,ai,ctx),false)
     r.time=2;ai.finish=15
     assert.equal(shouldAiBoost(r,ai,ctx),false)
-    ai.finish=0;ai.boostRecharging=true
+    ai.finish=0;ai.boostRecharging=true;ai.boost=0
+    assert.equal(shouldAiBoost(r,ai,ctx),false)
+    ai.boost=0.24;ai.boosting=false
+    assert.equal(shouldAiBoost(r,ai,ctx),false)
+    ai.boost=0.25;ai.boosting=false
+    assert.equal(shouldAiBoost(r,ai,ctx),true)
+    ai.boost=0.1;ai.boosting=true;ai.boostRecharging=false
+    assert.equal(shouldAiBoost(r,ai,ctx),true)
+    ai.boost=0;ai.boosting=true
     assert.equal(shouldAiBoost(r,ai,ctx),false)
   }
 
@@ -335,7 +411,13 @@ test('boostHudState returns expected labels and flags across all states',()=>{
     pct:40,
     active:false,
     charging:true,
-    label:'RECHARGING · 40%'
+    label:'CHARGING · 40% · READY'
+  })
+  assert.deepEqual(boostHudState(makeDriver({boost:0,boostRecharging:true})),{
+    pct:0,
+    active:false,
+    charging:true,
+    label:'RECHARGING · 0%'
   })
 })
 
@@ -349,6 +431,7 @@ test('all 45 circuits across 5 planets generate boostPads inside track width and
         assert.ok(Math.abs(pad.lane)+pad.r<=t.width,`${planet.id} ${t.name} pad ${pad.id} exceeds width`)
         const onRamp=t.ramps.some(r=>pad.s>r.s-18&&pad.s<r.s+r.len+22)
         assert.equal(onRamp,false,`${planet.id} ${t.name} pad ${pad.id} overlaps ramp`)
+        assert.equal(isInRampNoPadZone(pad.s,t.ramps,planet.gravity),false,`${planet.id} ${t.name} pad ${pad.id} at s=${pad.s} falls inside post-ramp flight zone`)
       }
     }
   }

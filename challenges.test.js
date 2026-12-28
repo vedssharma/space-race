@@ -131,3 +131,120 @@ test('finishing races and time trials unlocks career, daily, and weekly rewards 
   assert.equal(dupClaim.ok, true)
   assert.equal(state.money, beforeMoney + 3)
 })
+
+test('tt_tranquility_45 only unlocks on Moon Track 0, not Mars Track 0', () => {
+  const now = new Date(2026, 11, 16, 14, 0)
+  const state = normalizeProgress({ money: 0 })
+  normalizeChallenges(state, now)
+
+  const marsDone = recordRunForChallenges(state, {
+    planetId: 'mars',
+    trackId: 0,
+    mode: 'trial',
+    place: 1,
+    finishTime: 39.2,
+    beatRecord: false,
+    damage: 0.05,
+    bestAir: 1.0,
+    bestDrift: 5,
+    boosts: 1,
+    topSpeedKmh: 165
+  }, now)
+
+  assert.equal(marsDone.some(c => c.id === 'tt_tranquility_45'), false)
+  assert.equal(state.challenges.stats.tranquilitySub45, false)
+  assert.deepEqual(state.challenges.stats.ttTracks, ['mars:0'])
+  assert.equal(listChallenges(state, 'career', now).find(c => c.id === 'tt_tranquility_45').completed, false)
+
+  const moonDone = recordRunForChallenges(state, {
+    planetId: 'moon',
+    trackId: 0,
+    mode: 'trial',
+    place: 1,
+    finishTime: 44.5,
+    beatRecord: false,
+    damage: 0.05,
+    bestAir: 1.0,
+    bestDrift: 5,
+    boosts: 1,
+    topSpeedKmh: 165
+  }, now)
+
+  assert.equal(moonDone.some(c => c.id === 'tt_tranquility_45'), true)
+  assert.equal(state.challenges.stats.tranquilitySub45, true)
+  assert.deepEqual(state.challenges.stats.ttTracks, ['mars:0', 'moon:0'])
+  assert.equal(listChallenges(state, 'career', now).find(c => c.id === 'tt_tranquility_45').completed, true)
+})
+
+test('winning Track 0 across Moon, Mars, and Earth counts as 3/3 for win_three_tracks and w_tracks_3', () => {
+  let now = new Date(2026, 11, 16, 14, 0)
+  for (let i = 0; i < 52 && !getWeeklyChallenges(now).some(c => c.id === 'w_tracks_3'); i++) {
+    now = new Date(now.getTime() + 7 * 86400000)
+  }
+  assert.ok(getWeeklyChallenges(now).some(c => c.id === 'w_tracks_3'), 'Expected to find a week containing w_tracks_3')
+
+  const state = normalizeProgress({ money: 0 })
+  normalizeChallenges(state, now)
+
+  for (const planetId of ['moon', 'mars', 'earth']) {
+    recordRunForChallenges(state, {
+      planetId,
+      trackId: 0,
+      mode: 'race',
+      place: 1,
+      finishTime: 50,
+      damage: 0.05,
+      bestAir: 1.0,
+      bestDrift: 5,
+      boosts: 1,
+      topSpeedKmh: 160
+    }, now)
+  }
+
+  assert.deepEqual(state.challenges.stats.winTracks, ['moon:0', 'mars:0', 'earth:0'])
+  assert.deepEqual(state.challenges.weekly.tracks, ['moon:0', 'mars:0', 'earth:0'])
+
+  const winThree = listChallenges(state, 'career', now).find(c => c.id === 'win_three_tracks')
+  assert.equal(winThree.progress, 3)
+  assert.equal(winThree.target, 3)
+  assert.equal(winThree.completed, true)
+
+  const weeklyTracks = listChallenges(state, 'weekly', now).find(c => c.id === 'w_tracks_3')
+  assert.equal(weeklyTracks.progress, 3)
+  assert.equal(weeklyTracks.target, 3)
+  assert.equal(weeklyTracks.completed, true)
+})
+
+test('legacy numeric track IDs migrate cleanly and deduplicate to moon-prefixed keys', () => {
+  const now = new Date(2026, 11, 16, 14, 0)
+  const wk = weekKey(now)
+  const state = normalizeProgress({
+    money: 0,
+    challenges: {
+      stats: {
+        winTracks: [0, 1],
+        ttTracks: [0]
+      },
+      weekly: {
+        key: wk,
+        progress: {},
+        tracks: [2],
+        claimed: []
+      }
+    }
+  })
+
+  const ch = normalizeChallenges(state, now)
+  assert.deepEqual(ch.stats.winTracks, ['moon:0', 'moon:1'])
+  assert.deepEqual(ch.stats.ttTracks, ['moon:0'])
+  assert.deepEqual(ch.weekly.tracks, ['moon:2'])
+
+  // Also ensure mixed legacy + migrated entries deduplicate cleanly
+  state.challenges.stats.winTracks = [0, 'moon:0', 1, 'mars:0']
+  state.challenges.stats.ttTracks = [0, 'moon:0']
+  state.challenges.weekly.tracks = [2, 'moon:2', 'earth:2']
+  const ch2 = normalizeChallenges(state, now)
+  assert.deepEqual(ch2.stats.winTracks, ['moon:0', 'moon:1', 'mars:0'])
+  assert.deepEqual(ch2.stats.ttTracks, ['moon:0'])
+  assert.deepEqual(ch2.weekly.tracks, ['moon:2', 'earth:2'])
+})

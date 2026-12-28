@@ -98,7 +98,7 @@ test('landing off-angle from a ramp does not snap yaw or reset position',()=>{
 })
 
 for(const assist of [true,false]){
-  test((assist?'assisted':'natural')+' hold-to-boost pauses on release, resumes remaining fuel, and recharges over 10s after depletion',()=>{
+  test((assist?'assisted':'natural')+' hold-to-boost recharges continuously on release and is usable while charging',()=>{
     const r=newRace(circuits[0],0,assist),ref=newRace(circuits[0],0,assist)
     r.time=1;r.drivers.length=1;r.boostPads=[];ref.time=1;ref.drivers.length=1;ref.boostPads=[]
     const p=r.drivers[0],q=ref.drivers[0]
@@ -116,34 +116,58 @@ for(const assist of [true,false]){
     assert.ok(p.v>q.v+3,'holding jet boost should accelerate past baseline speed')
     assert.ok(p.boost>.65&&p.boost<.78,'partial hold should retain remaining boost: '+p.boost)
     const heldBoost=p.boost
-    // Releasing pauses drain at remaining fuel without triggering cooldown recharge
+    // Releasing automatically begins recharging toward 100%
     for(let i=0;i<Math.round(.4/step);i++)tick(r,{...neutral,gas:1,boost:false})
     assert.equal(p.boosting,false)
-    assert.equal(p.boostRecharging,false)
-    assert.equal(p.boost,heldBoost)
-    // Hold again to exhaust remaining fuel to 0% -> enters 10s recharge
+    assert.equal(p.boostRecharging,true)
+    assert.ok(p.boost>heldBoost&&p.boost<1,'releasing boost should start recharging: '+p.boost)
+    // Hold again to exhaust remaining fuel to 0% -> enters empty-locked recharge
     for(let i=0;i<Math.round(boostDuration/step)&&p.boost>0;i++)tick(r,{...neutral,gas:1,boost:true})
     assert.equal(p.boost,0)
     assert.equal(p.boosting,false)
     assert.equal(p.boostRecharging,true)
-    // Holding boost mid-recharge must not ignite before 100%
+    // Continuing to hold from empty must not stutter-fire
     tick(r,{...neutral,gas:1,boost:true})
     assert.equal(p.boosting,false)
-    // Halfway through 10s recharge (~5s)
-    for(let i=0;i<Math.round((boostRecharge/2)/step);i++)tick(r,{...neutral,gas:1,boost:true})
+    // Recharge ~3s while holding -> climbs smoothly to ~30% without stutter
+    for(let i=0;i<Math.round(3/step);i++)tick(r,{...neutral,gas:1,boost:true})
     assert.equal(p.boosting,false)
     assert.equal(p.boostRecharging,true)
-    assert.ok(p.boost>.45&&p.boost<.56,'boost should be ~50% after 5s: '+p.boost)
-    // Complete remaining 5s recharge -> back to 100%
-    for(let i=0;i<Math.round((boostRecharge/2)/step)+4;i++)tick(r,{...neutral,gas:1})
-    assert.equal(p.boost,1)
-    assert.equal(p.boosting,false)
-    assert.equal(p.boostRecharging,false)
-    // Fresh hold ignites cleanly once back at 100%
-    tick(r,{...neutral,gas:1,boost:true})
-    assert.equal(p.boosting,true)
+    assert.ok(p.boost>.26&&p.boost<.34,'boost should be ~30% after 3s: '+p.boost)
+    // Release for one tick, then press mid-recharge -> immediately fires partial boost!
+    tick(r,{...neutral,gas:1,boost:false})
+    const vBeforeMid=p.v
+    for(let i=0;i<Math.round(.25/step);i++)tick(r,{...neutral,gas:1,boost:true})
+    assert.equal(p.boosting,true,'mid-recharge boost press should ignite immediately')
+    assert.ok(p.v>vBeforeMid,'mid-recharge boost should accelerate car')
+    assert.ok(p.boost<.2,'mid-recharge boost should consume partial charge')
   })
 }
+
+test('player car carves tight corners smoothly in both Assisted and Natural Grip without plowing off road',()=>{
+  const t=circuits[2]
+  let cornerS=null,cornerBend=0
+  for(let s=120;s<t.length-150;s+=5){
+    const b=t.curveAt(s)
+    if(Math.abs(b)>0.015){cornerS=s;cornerBend=b;break}
+  }
+  assert.ok(cornerS!==null,'should find a tight corner on Tycho Rift')
+  const steerDir=cornerBend>0?1:-1
+  for(const assist of [true,false]){
+    const r=newRace(t,0,assist)
+    r.time=2;r.drivers.length=1;r.boostPads=[]
+    const p=r.drivers[0]
+    const startS=Math.max(0,cornerS-15)
+    Object.assign(p,t.at(startS,0),{s:startS,lane:0,v:22,side:0,air:0,deck:t.height(startS),grade:t.grade(startS)})
+    const startYaw=p.yaw
+    for(let i=0;i<Math.round(1.1/step);i++){
+      tick(r,{...neutral,gas:1,steer:steerDir})
+    }
+    const turned=(p.yaw-startYaw)*steerDir
+    assert.ok(turned>0.32,`assist=${assist} should turn decisively into tight corner, got ${turned.toFixed(3)} rad`)
+    assert.ok(Math.abs(p.lane)<t.width,'assist='+assist+' should remain inside track width, got lane='+p.lane.toFixed(2))
+  }
+})
 
 test('straddling the side edge of a ramp launches into a partial jump instead of clipping through',()=>{
   const t=circuits[0],ramp=t.ramps[0]
@@ -163,4 +187,55 @@ test('straddling the side edge of a ramp launches into a partial jump instead of
   assert.ok(launched,'side-edge ramp hit should launch the car into the air')
   assert.ok(maxY>.25,'partial jump should lift cleanly off the ramp edge: '+maxY)
   assert.ok(rollTilt>.04,'straddling the ramp edge should tilt chassis roll: '+rollTilt)
+})
+
+test('recover() stays clear of ramps, never advances s, clears boostEmptyLock, and keeps lane stable',()=>{
+  const t=circuits[0],ramp=t.ramps[0],r=newRace(t,0,true)
+  r.time=2;r.drivers.length=1
+  const p=r.drivers[0]
+  const startS=ramp.s+ramp.len+2
+  Object.assign(p,t.at(startS,ramp.lane),{s:startS,lane:ramp.lane,v:18,boostEmptyLock:true})
+  recover(r,p)
+  assert.ok(p.s<=startS,'recover() must not advance s past d.s')
+  assert.equal(p.boostEmptyLock,false,'recover() must clear boostEmptyLock')
+  for(const rm of t.ramps){
+    assert.ok(p.s<rm.s-3||p.s>rm.s+rm.len+3,`recovered s=${p.s} must be outside ramp span [${rm.s-3}, ${rm.s+rm.len+3}]`)
+  }
+  const laneBefore=p.lane
+  tick(r,{...neutral,gas:1})
+  assert.ok(Math.abs(p.lane-laneBefore)<.2,'lane should remain stable on the next tick without sideways snap: '+Math.abs(p.lane-laneBefore))
+})
+
+test('holding gas during countdown revs rpm while keeping player pinned at start',()=>{
+  const r=newRace(circuits[0],0,true)
+  const p=r.drivers[0]
+  for(let i=0;i<Math.round(1.5/step);i++)tick(r,{...neutral,gas:1})
+  assert.ok(r.time<0,'should still be in countdown')
+  assert.equal(p.s,0)
+  assert.equal(p.v,0)
+  assert.equal(p.wheelSlip,0)
+  assert.equal(p.throttle,1)
+  assert.ok(p.rpm>3000,'holding gas during countdown should rev rpm above 3000, got '+p.rpm)
+})
+
+test('finished AI rival coasts smoothly past the finish line while keeping finish and gate immutable',()=>{
+  const t=circuits[0],r=newRace(t,0,true)
+  r.time=25
+  const rival=r.drivers[1]
+  const startS=t.length-10,startV=32,finishTime=24.5
+  Object.assign(rival,t.at(startS,0),{s:startS,lane:0,v:startV,finish:finishTime,gate:t.gates,boosting:true,boostFlame:1,rpm:6000})
+  for(let i=0;i<Math.round(1/step);i++)tick(r,neutral)
+  assert.ok(rival.s>startS,'finished rival should coast forward past finish line')
+  assert.ok(rival.v>0&&rival.v<startV,'finished rival speed should decay smoothly: '+rival.v)
+  assert.ok(Number.isFinite(rival.x+rival.z+rival.y+rival.deck+rival.grade),'coasting rival coords must stay finite')
+  assert.equal(rival.finish,finishTime,'d.finish must remain immutable')
+  assert.equal(rival.gate,t.gates,'d.gate must remain immutable')
+  assert.equal(rival.boosting,false)
+  assert.ok(rival.boostFlame<.1)
+  assert.ok(rival.rpm<6000)
+  // After 4.5s post-finish, rival stops coasting
+  for(let i=0;i<Math.round(4/step);i++)tick(r,neutral)
+  const sAfterWindow=rival.s
+  for(let i=0;i<Math.round(.5/step);i++)tick(r,neutral)
+  assert.equal(rival.s,sAfterWindow,'rival should stop coasting once 4.5s have elapsed since finish')
 })

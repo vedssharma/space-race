@@ -16,6 +16,7 @@ export function collectBoostPads(race,dt){
         const refilled=d.boostRecharging||d.boost<0.999
         d.boost=1
         d.boostRecharging=false
+        d.boostEmptyLock=false
         d.boostPickup={time:race.time,padId:pad.id,x:d.x,z:d.z,y:(d.deck||0)+(d.y||0)}
         pad.cooldown=boostPadRespawn
         if(!d.i&&refilled&&race.time>=(race.until||0)){
@@ -29,10 +30,11 @@ export function collectBoostPads(race,dt){
 }
 
 export function shouldAiBoost(race,d,ctx={}){
-  if(!race?.track||!d||race.time<0||d.finish||d.missed||d.boostRecharging||d.boost<=0||d.air>0||d.v<-0.5||d.stuck>0.35)return false
+  if(!race?.track||!d||race.time<0||d.finish||d.missed||d.air>0||d.v<-0.5||d.stuck>0.35)return false
+  const active=Boolean(d.boosting)
+  if(active?d.boost<=0:d.boost<0.25)return false
   if(race.time<0.25+d.i*0.14)return false
 
-  const active=Boolean(d.boosting)
   const t=race.track
   const here=ctx.here||t.at(d.s)
   const speed=Math.abs(d.v)
@@ -95,25 +97,29 @@ export function stepBoost(race,d,input,dt){
   if(d.missed){
     d.boosting=false
     d.boostFlame*=Math.exp(-dt*12)
-    if(d.boostRecharging){
+    if(d.boost<1){
       d.boost=Math.min(1,d.boost+dt/boostRecharge)
-      if(d.boost>=1){d.boost=1;d.boostRecharging=false}
+      d.boostRecharging=d.boost<1
+      if(d.boost>=1){d.boost=1;d.boostRecharging=false;d.boostEmptyLock=false}
     }
     return
   }
   const ai=d.i>0
   const trigger=ai?Boolean(input?.aiBoost):Boolean(input?.boost)
-  if(d.boostRecharging){
-    d.boosting=false
-    d.boost=Math.min(1,d.boost+dt/boostRecharge)
-    if(d.boost>=1){d.boost=1;d.boostRecharging=false}
-  }else if(trigger&&d.boost>0&&!d.finish&&race.time>=0){
+  if(!trigger)d.boostEmptyLock=false
+  if(trigger&&!d.boostEmptyLock&&d.boost>0&&!d.finish&&race.time>=0){
     if(!d.boosting&&!ai)race.boosts=(race.boosts||0)+1
     d.boosting=true
+    d.boostRecharging=false
     d.boost=Math.max(0,d.boost-dt/boostDuration)
-    if(d.boost<=0){d.boost=0;d.boosting=false;d.boostRecharging=true}
+    if(d.boost<=0){d.boost=0;d.boosting=false;d.boostRecharging=true;d.boostEmptyLock=true}
   }else{
     d.boosting=false
+    if(d.boost<1&&(race.time>=0||d.boostRecharging)){
+      d.boost=Math.min(1,d.boost+dt/boostRecharge)
+      d.boostRecharging=d.boost<1
+      if(d.boost>=1){d.boost=1;d.boostRecharging=false;d.boostEmptyLock=false}
+    }
   }
   d.boostFlame+=((d.boosting?1:0)-d.boostFlame)*(1-Math.exp(-dt*(d.boosting?22:12)))
 }
@@ -121,6 +127,6 @@ export function stepBoost(race,d,input,dt){
 export function boostHudState(d){
   const pct=Math.round(Math.max(0,Math.min(1,d.boost??1))*100)
   const active=!!d.boosting, charging=!!d.boostRecharging
-  const label=active?'JET BOOST · '+pct+'%':charging?'RECHARGING · '+pct+'%':pct>=100?'JET READY · HOLD LMB':'JET READY · '+pct+'%'
+  const label=active?'JET BOOST · '+pct+'%':charging&&pct>0?'CHARGING · '+pct+'% · READY':charging?'RECHARGING · 0%':pct>=100?'JET READY · HOLD LMB':'JET READY · '+pct+'%'
   return {pct,active,charging,label}
 }

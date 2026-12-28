@@ -5,8 +5,10 @@ import {driftState,updateBrake,rotateSlide,measureDrift} from './drift.js'
 import {getPlanet} from './planets.js'
 import {routeFor,planetIndex} from './trackLayouts.js'
 import {boostDuration,boostPadRespawn,boostRecharge,collectBoostPads,shouldAiBoost,stepBoost} from './boost.js'
+import {placeBoostPads,rampPadClearance} from './boostPads.js'
+import {updatePlayerSteer,computePlayerCornering} from './steering.js'
 import {resolveRamps} from './ramps.js'
-export {hazardLane,boostDuration,boostPadRespawn,boostRecharge}
+export {hazardLane,boostDuration,boostPadRespawn,boostRecharge,rampPadClearance}
 
 export const gravity = 1.62
 export const clamp = MathUtils.clamp
@@ -143,35 +145,7 @@ export function circuit(id,planetId='moon') {
     const lane=id===0&&planetId==='moon'&&i===5?-7.6:(i%2?-1:1)*(i%3===0?1.7:baseWidth*(id<3?.49:.48))
     hazards.push({s,type,lane,r:type==='rock'?1.92:2.3})
   }
-  const boostPads=[]
-  const padCount=max(8,Math.round((length-200)/145))
-  const laneFracs=[-0.52,0,0.52,-0.28,0.28]
-  for(let i=0;i<padCount;i++){
-    let s=Math.round(130+(length-220)*i/max(1,padCount-1))
-    const hitRamp=ramps.find(r=>s>r.s-20&&s<r.s+r.len+26)
-    if(hitRamp)s=Math.round(hitRamp.s+hitRamp.len+28)
-    if(s<110||s>length-80)continue
-    if(ramps.some(r=>s>r.s-18&&s<r.s+r.len+22))continue
-    if(boostPads.some(p=>abs(p.s-s)<70))continue
-    let lane=laneFracs[(i+id+pIdx)%laneFracs.length]*(width-3.2)
-    const nearHazards=hazards.filter(h=>abs(h.s-s)<18)
-    const nearSlider=nearHazards.find(h=>h.type==='slider')
-    if(nearSlider){
-      const nudged=Math.round(nearSlider.s+22)
-      if(nudged<=length-80&&!ramps.some(r=>nudged>r.s-18&&nudged<r.s+r.len+22)&&!boostPads.some(p=>abs(p.s-nudged)<70)){
-        s=nudged
-      }else{
-        lane=(i%2?1:-1)*min(width-2.6,max(7.9,width-2.8))
-      }
-    }
-    for(const h of hazards){
-      if(abs(h.s-s)>=18||h.type==='slider')continue
-      if(abs(h.lane-lane)<h.r+3.0){
-        lane=(h.lane>0?-1:1)*min(width-3.2,max(2.8,width*0.42))
-      }
-    }
-    boostPads.push({id:boostPads.length,s,lane:Number(clamp(lane,-(width-2.8),width-2.8).toFixed(2)),r:2.3})
-  }
+  const boostPads=placeBoostPads({length,width,id,pIdx,gravity:getPlanet(planetId).gravity,ramps,hazards})
   return {id,length,width,at,pts,height,grade,curveAt,ramps,hazards,boostPads,gates:[12,16,20,22,24,26,28,30,32][id],
     name:['Tranquility Run','Copernicus Ridge','Tycho Rift','Kepler Caldera','Mare Crisium','Shackleton Abyss','Aristarchus Spine','Orientale Trench','Aitken Singularity'][id],
     difficulty:['Rookie','Sport','Expert','Master','Pro','Legend','Apex','Titan','Mythic'][id]}
@@ -204,10 +178,11 @@ export function newRace(track,model=0,assist=true,mode='race',planetId='moon'){
 }
 export function recover(race,d=race.drivers[0]){
   let s=Math.max(0,d.s-6)
-  while(s>0&&(race.track.hazards.some(h=>abs(h.s-s)<6)||race.drivers.some(o=>o!==d&&abs(o.s-s)<5&&abs(o.lane)<2.6)))s=max(0,s-6)
+  const onRamp=pos=>race.track.ramps.some(r=>pos>=r.s-3&&pos<=r.s+r.len+3)
+  while(s>0&&(onRamp(s)||race.track.hazards.some(h=>abs(h.s-s)<6)||race.drivers.some(o=>o!==d&&abs(o.s-s)<5&&abs(o.lane)<2.6)))s=max(0,s-6)
   const hazard=race.track.hazards.find(h=>h.s>=s&&h.s<s+30)
   const lane=hazard?(hazardLane(hazard,race.time+1.4)>0?-1:1)*(race.track.width-3.5):0
-  Object.assign(d,race.track.at(s,lane),{s,v:0,side:0,vy:0,y:0,air:0,lane,pitch:0,roll:0,spin:0,rotation:0,steer:0,yawKick:0,impact:0,stuck:0,progressAt:s,crossing:null,scrape:0,...driftState(),rearTravel:d.travel,missed:0,deck:race.track.height(s),grade:race.track.grade(s),roadSteer:0,heave:0,heaveVel:0,pitchVel:0,rollVel:0,wheelComp:[0,0,0,0],wheelLoad:[1,1,1,1],normalLoad:1,wheelSlip:0,brakeTemp:0,boosting:false,boostFlame:0,rampClimb:null})
+  Object.assign(d,race.track.at(s,lane),{s,v:0,side:0,vy:0,y:0,air:0,lane,pitch:0,roll:0,spin:0,rotation:0,steer:0,yawKick:0,impact:0,stuck:0,progressAt:s,crossing:null,scrape:0,...driftState(),rearTravel:d.travel,missed:0,deck:race.track.height(s),grade:race.track.grade(s),roadSteer:0,heave:0,heaveVel:0,pitchVel:0,rollVel:0,wheelComp:[0,0,0,0],wheelLoad:[1,1,1,1],normalLoad:1,wheelSlip:0,brakeTemp:0,boosting:false,boostFlame:0,boostEmptyLock:false,rampClimb:null})
 }
 function notice(race,msg,duration=1.5){race.notice=msg;race.until=race.time+duration}
 function impact(race,d,scale){
@@ -321,7 +296,8 @@ function move(race,d,input){
     // grip when the car starts sliding on a low-gravity corner.
     if(!d.boosting&&tractionLimited&&abs(d.side)>(race.assist?1.2:1)&&speed>4){gas=0;brake=false}
   }
-  d.steer+=(steer-d.steer)*dt*8
+  if(ai)d.steer+=(steer-d.steer)*dt*8
+  else updatePlayerSteer(d,steer,dt)
   updateBrake(d,input,dt)
   d.throttle=gas||reverse?1:0
   d.braking=!!(brake||(reverse&&d.v>.4))
@@ -356,26 +332,30 @@ function move(race,d,input){
     const thrust=clamp((speed>effectiveMax&&d.v>0?min(drive,-1.8):drive)-hill,-grip*.86,grip*.86)
     const slipDemand=gas&&d.v>=0?max(0,requestedDrive-grip*.86):brake&&speed>3?grip*.32:0
     d.wheelSlip=clamp(slipDemand/max(1,grip),0,1)
-    let yawRate
-    if(assisted){
-      const correction=clamp(-center*(ai?.045:.012),-.46,.46)
-      // Scale the response to short keyboard taps at race speed. Full lock
-      // remains available at low speed and the handbrake has its own yaw model.
+    let yawRate,wheelAngle,latBudget,sideDamp=1.8
+    if(ai){
+      const correction=clamp(-center*.045,-.46,.46)
       const lock=.16+.37/(1+speed*.07)
       const target=here.yaw+angle(ahead.yaw-here.yaw)*.48+dir*(d.steer*lock+correction)
-      // On harder courses retain more of the driver's line through a bend.
-      const guidance=ai?1:[1,.68,.45,.38,.32,.28,.25,.22,.19][t.id]
-      yawRate=angle(target-d.yaw)*3.8*guidance+bend*d.v*.7*guidance+d.steer*(1-guidance)*dir*.85
-    }else yawRate=d.v*Math.tan(d.steer*(.52/(1+speed*.055)))/2.85
-    const maxTurn=min(speed*.19,grip*1.24/max(1,speed))
-    yawRate=clamp(yawRate,-maxTurn,maxTurn)
-    const wheelAngle=ai?Math.atan2(yawRate*2.85,max(1,speed)):d.steer*(.45/(1+speed*.052))
+      yawRate=angle(target-d.yaw)*3.8+bend*d.v*.7
+      const maxTurn=min(speed*.19,grip*1.24/max(1,speed))
+      yawRate=clamp(yawRate,-maxTurn,maxTurn)
+      wheelAngle=Math.atan2(yawRate*2.85,max(1,speed))
+      latBudget=sqrt(max(0,grip**2-thrust**2))
+    }else{
+      const guidance=[1,.68,.45,.38,.32,.28,.25,.22,.19][t.id]
+      const turn=computePlayerCornering({
+        speed,dir,grip,thrust,bend,steer:d.steer,guidance,assist:race.assist,
+        hereYaw:here.yaw,aheadYaw:ahead.yaw,dYaw:d.yaw,center,
+        handbrake:d.handbrake,side:d.side
+      })
+      yawRate=turn.yawRate;wheelAngle=turn.wheelAngle;latBudget=turn.latBudget;sideDamp=turn.sideDamp
+    }
     d.roadSteer+=(wheelAngle-d.roadSteer)*(1-Math.exp(-dt*14))
-    const latBudget=sqrt(max(0,grip**2-thrust**2))
     const slipAngle=atan2(-d.side,max(2.5,speed))
     const pacejka=sin(1.42*atan2(6.2*slipAngle,1))
     const frontBias=clamp(.5-thrust/max(1,grip)*.14,.35,.65)
-    let corner=clamp(pacejka*latBudget*(.85+.25*frontBias)+yawRate*d.v*.85-d.side*1.8,-latBudget,latBudget)
+    let corner=clamp(pacejka*latBudget*(.85+.25*frontBias)+yawRate*d.v*.85-d.side*sideDamp,-latBudget,latBudget)
     let longitudinal=thrust
     if(d.handbrake){
       const slide=rotateSlide(d,vx,vz,grip,thrust,yawRate,dt,assisted)
@@ -509,11 +489,33 @@ function move(race,d,input){
   const target=d.air?(gas?7350:1950):max(910+d.throttle*(600+2750*d.handbrake+1450*d.wheelSlip),speed*7500/(m.speed*ratios[d.gear-1]))
   d.rpm+=(min(7580,target)-d.rpm)*(1-Math.exp(-dt*13))
 }
+function coastFinished(race,d,dt){
+  if(!(d.i>0&&d.finish>0&&race.time-d.finish<4.5))return
+  d.v=max(0,d.v*Math.exp(-dt*1.1))
+  d.s+=d.v*dt
+  Object.assign(d,race.track.at(d.s,d.lane))
+  d.deck=race.track.height(d.s)
+  d.grade=race.track.grade(d.s)
+  d.travel+=d.v*dt
+  d.rearTravel+=d.v*dt
+  d.boosting=false
+  d.boostFlame*=Math.exp(-dt*10)
+  d.rpm+=(950-d.rpm)*dt*5
+}
 export function tick(race,input){
   race.time+=step
-  if(race.time<0)return
+  if(race.time<0){
+    const p=race.drivers[0]
+    if(p){
+      p.throttle=input?.gas?1:0
+      p.wheelSlip=0
+      const revTarget=input?.gas?5600+700*sin(race.time*28):950
+      p.rpm+=(revTarget-p.rpm)*(1-Math.exp(-step*12))
+    }
+    return
+  }
   const ds=race.drivers
-  for(const d of ds)if(!d.finish)move(race,d,input)
+  for(const d of ds){if(d.finish){if(d.i)coastFinished(race,d,step);continue}move(race,d,input)}
   solveContacts(race)
   collectBoostPads(race,step)
   const t=race.track

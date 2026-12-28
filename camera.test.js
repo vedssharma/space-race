@@ -59,3 +59,13 @@ test('src/main.js wires KeyB reverse camera hold into view.draw', () => {
   assert.match(mainSrc, /'KeyB'/)
   assert.match(mainSrc, /view\.draw\(race,dt,prefs\.camera,keys\.has\('KeyB'\)\)/)
 })
+
+test('src/view.js uses PCFShadowMap, defines dragGarage, and matches boost-pad pickup particles to playerParticleCol', () => {
+  const viewSrc = readFileSync(new URL('./src/view.js', import.meta.url), 'utf8')
+  assert.match(viewSrc, /T\.PCFShadowMap\b/)
+  assert.doesNotMatch(viewSrc, /PCFSoftShadowMap/)
+  assert.match(viewSrc, /\bdragGarage\(/)
+  const pickupBlock = viewSrc.slice(viewSrc.indexOf('if(d.boostPickup&&'), viewSrc.indexOf('if(!d.air&&!d.finish'))
+  assert.match(pickupBlock, /playerParticleCol/)
+  assert.match(pickupBlock, /boostSpec\?\.style==='rainbow'/)
+})

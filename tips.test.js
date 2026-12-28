@@ -15,8 +15,8 @@ test('src/main.js neither imports nor renders drivingCue into #stunt',()=>{
 test('runtime #stunt HUD omits driving tips while preserving air, WRONG WAY, and race notices',async t=>{
   const main=new URL('./src/main.js',import.meta.url)
   const stubs=new Map([
-    ['./view','export class View { resize(){} load(){} draw(){} clear(){} }'],
-    ['./audio','export class AudioBus { start(){} beep(){} drive(){} }'],
+    ['./view','export class View { resize(){} load(){} draw(){} clear(){} dragGarage(){} }'],
+    ['./audio','export class AudioBus { start(){} beep(){} drive(){} setMusic(){} setMusicEnabled(){} syncEnabled(){} setSfxVolume(){} setMusicVolume(){} }'],
     ['./vehicle','export const paintColors=["white"]']
   ])
   const hooks=registerHooks({
@@ -32,7 +32,7 @@ test('runtime #stunt HUD omits driving tips while preserving air, WRONG WAY, and
     focus(){},blur(){},style:{},firstElementChild:{style:{}}})
   const html=readFileSync(new URL('./index.html',import.meta.url),'utf8')
   const ui=Object.fromEntries(Array.from(html.matchAll(/id="([\w-]+)"/g),m=>[m[1],element()]))
-  for(const id of ['resume','recover','retry','exit','start-error'])ui[id]=element()
+  for(const id of ['resume','recover','pause-settings','retry','exit','start-error'])ui[id]=element()
   const courses=circuits.map((_,id)=>({...element(),dataset:{id}}))
   const planetCards=['moon','mercury','venus','earth','mars'].map(planet=>({...element(),dataset:{planet}}))
   const queue=[],listeners={}

@@ -7,6 +7,7 @@ import {AudioBus} from './audio'
 import {categories,cosmetics,normalizeProgress,isUnlocked,awardRacePayout,purchaseCosmetic,equipCosmetic,resolvedCosmetics,getCosmetic,carIndexById} from './economy.js'
 import {normalizeChallenges,recordRunForChallenges,listChallenges,claimableCount,claimChallenge,nextDailyReset,nextWeeklyReset} from './challenges.js'
 import {boostHudState} from './boost.js'
+import {createSplitTracker,createGhostRecorder,sampleGhostPose,trimGhostStorage} from './timeTrial.js'
 
 const $=id=>document.getElementById(id)
 const pad=n=>String(n).padStart(2,'0')
@@ -14,9 +15,14 @@ const clock=t=>pad(Math.floor(t/60))+':'+pad(Math.floor(t%60))+'.'+pad(Math.floo
 const keys=new Set()
 const audio=new AudioBus()
 if(typeof window!=='undefined')window.__seleneAudio=audio
-const prefs={course:0,planet:'moon',car:0,paint:0,quality:'High',assist:true,sound:true,camera:0,gameMode:'race',best:{},top2ByPlanet:{},money:0,unlocked:{car:['apex','vega','atlas'],body:['pearl'],decal:['stock'],tires:['regolith'],boost:['ion']},equipped:{car:'apex',body:'pearl',decal:'stock',tires:'regolith',boost:'ion'}}
+const prefs={course:0,planet:'moon',car:0,paint:0,quality:'High',assist:true,sound:true,music:true,sfxVolume:1,musicVolume:1,camera:0,gameMode:'race',best:{},splits:{},ghosts:{},top2ByPlanet:{},money:0,unlocked:{car:['apex','vega','atlas'],body:['pearl'],decal:['stock'],tires:['regolith'],boost:['ion']},equipped:{car:'apex',body:'pearl',decal:'stock',tires:'regolith',boost:'ion'}}
 try{Object.assign(prefs,JSON.parse(localStorage.getItem('selene.race.v1')))}catch{}
 prefs.sound=prefs.sound!==false
+prefs.music=prefs.music!==false
+prefs.sfxVolume=Number.isFinite(Number(prefs.sfxVolume))?clamp(Number(prefs.sfxVolume),0,1):1
+prefs.musicVolume=Number.isFinite(Number(prefs.musicVolume))?clamp(Number(prefs.musicVolume),0,1):1
+if(!prefs.splits||typeof prefs.splits!=='object')prefs.splits={}
+if(!prefs.ghosts||typeof prefs.ghosts!=='object')prefs.ghosts={}
 prefs.course=clamp(prefs.course||0,0,circuits.length-1)
 prefs.car=clamp(prefs.car||0,0,cars.length-1)
 prefs.paint=clamp(prefs.paint||0,0,paintColors.length-1)
@@ -72,11 +78,11 @@ function renderPlanets(){
   document.querySelectorAll('[data-planet]').forEach(el=>el.onclick=()=>{
     prefs.planet=el.dataset.planet
     if(!isTrackUnlocked(prefs,prefs.course,prefs.planet))prefs.course=0
-    save();menuStep='track';syncMenuStep();renderPlanets();cards();audio.beep(480,.07)
+    save();menuStep='track';syncMenuStep();renderPlanets();cards();syncMusic();audio.beep(480,.07)
     document.querySelector('.course.selected')?.focus?.({preventScroll:true})
   })
 }
-let view,race,mode='menu',menuStep='planet',last=0,acc=0,toastTimer,priorFocus,boostHeld=false,trialRun=0,trialCourse=-1
+let view,race,mode='menu',menuStep='planet',last=0,acc=0,toastTimer,priorFocus,boostHeld=false,trialRun=0,trialCourse=-1,settingsReturnTo=null,garageDrag=null
 const map=$('minimap').getContext('2d')
 const trackMapCache=new Map()
 function getTrackMaps(planetId='moon'){
@@ -125,7 +131,7 @@ function cards(){
       toast(`Place 2nd or higher on all 6 opening circuits (${count}/6) to unlock!`)
       return
     }
-    prefs.course=id;save();cards();audio.beep(410)
+    prefs.course=id;save();cards();syncMusic();audio.beep(410)
     document.querySelector('.course.selected')?.focus?.({preventScroll:true})
   })
 }
@@ -133,26 +139,35 @@ function toast(text){
   clearTimeout(toastTimer);$('toast').textContent=text;$('toast').classList.add('show')
   toastTimer=setTimeout(()=>$('toast').classList.remove('show'),1800)
 }
-function dialog(title,body,kicker='Selene  /  Lunar Rush'){
+function dialog(title,body,kicker='Selene  /  Solar Rush'){
   if($('modal').hidden)priorFocus=document.activeElement
   $('modal').hidden=false
   $('modal-content').innerHTML=`<div class="kicker">${kicker}</div><h2>${title}</h2>`+body
   document.querySelector('.close').focus()
 }
 function close(){
+  if(settingsReturnTo==='pause'){
+    settingsReturnTo=null
+    pause(true)
+    return
+  }
+  settingsReturnTo=null
   $('modal').hidden=true;$('modal').classList.remove('showroom')
+  $('world').classList.remove('garage-drag','dragging');garageDrag=null
   document.querySelector('.modal-card')?.classList.remove('challenges-modal')
-  if(mode==='paused'){mode='race';last=performance.now();keys.clear();unlockAudio()}
+  if(mode==='paused'){mode='race';last=performance.now();keys.clear();unlockAudio();syncMusic()}
   else if(mode==='results'||mode==='garage')home()
   else priorFocus?.focus()
 }
 function home(step=menuStep||'planet'){
-  keys.clear();boostHeld=false;audio.drive(null);mode='menu';menuStep=step
+  keys.clear();boostHeld=false;settingsReturnTo=null;audio.drive(null);mode='menu';menuStep=step
   trialRun=0;trialCourse=-1
   if(!isTrackUnlocked(prefs,prefs.course,prefs.planet))prefs.course=0
   $('modal').hidden=$('hud').hidden=true;$('menu').hidden=false
+  $('split-delta').hidden=true
   $('modal').classList.remove('showroom')
   document.querySelector('.modal-card')?.classList.remove('challenges-modal')
+  $('world').classList.remove('garage-drag','dragging');garageDrag=null
   $('world').hidden=true
   view?.clear()
   syncMenuStep()
@@ -160,6 +175,7 @@ function home(step=menuStep||'planet'){
   syncChallengesBadge()
   renderPlanets()
   cards()
+  syncMusic()
 }
 function help(){
   const p=getPlanet(prefs.planet)
@@ -173,12 +189,31 @@ function help(){
     <div class="row"><b>Camera / pause</b>C / Esc</div>
     <div class="row"><b>Reverse camera (look back)</b>Hold B</div>
     <div class="row"><b>Sound / fullscreen</b>M / F</div>
-    <p style="margin-top:18px">Brake before sharp turns. Above 25 km/h, hold Shift and steer to slide the rear out. Release Shift to regain grip. Hold left click to fire jet boost as long as you want; once empty it takes 10s to recharge. Drive over glowing cyan boost markers on the track to refill boost to 100% instantly. Hold B to look behind you. In flight, W and S pitch the nose. Hold A or D for about 2 seconds for a 360° spin, then release to line up your landing. Current destination gravity (${p.name}): ${p.gravity.toFixed(2)} m/s².</p>
+    <p style="margin-top:18px">Brake before sharp turns. Above 25 km/h, hold Shift and steer to slide the rear out. Release Shift to regain grip. Hold left click to fire jet boost. Boost automatically recharges up to 100% (10s from empty) and can be fired again at any time while charging. Drive over glowing cyan boost markers on the track to refill boost to 100% instantly. Hold B to look behind you. In flight, W and S pitch the nose. Hold A or D for about 2 seconds for a 360° spin, then release to line up your landing. Current destination gravity (${p.name}): ${p.gravity.toFixed(2)} m/s².</p>
     <button class="primary" id="ok">Got it</button>`,'Selene  /  Solar Rush')
   $('ok').onclick=close
 }
+function syncMusic(){
+  const musicMode=mode==='race'?((race&&race.time<0)?'countdown':'race'):mode==='loading'?'countdown':mode
+  const planet=((mode==='race'||mode==='paused'||mode==='results')&&race?.planet?.id)?race.planet.id:prefs.planet
+  const track=((mode==='race'||mode==='paused'||mode==='results')&&race?.track)?race.track.id:prefs.course
+  const p=mode==='race'?race?.drivers?.[0]:null
+  audio.setMusic?.({
+    mode:musicMode,
+    planet,
+    track,
+    trial:prefs.gameMode==='trial',
+    speed:p?clamp(roadSpeed(p)/90,0,1):0,
+    boosting:Boolean(p?.boosting),
+    air:Boolean(p&&p.air>.12),
+    hidden:Boolean(typeof document!=='undefined'&&document.hidden),
+    victory:mode==='results'&&(race?.place===1||race?.mode==='trial')
+  })
+}
 function unlockAudio(){
   if(prefs.sound)audio.start()
+  audio.syncEnabled?.(prefs.sound)
+  syncMusic()
   syncAudioAttr()
 }
 function syncAudioAttr(){
@@ -189,6 +224,11 @@ function syncAudioAttr(){
 }
 function syncAudio(){
   audio.enabled=prefs.sound
+  audio.setSfxVolume?.(prefs.sfxVolume)
+  audio.setMusicVolume?.(prefs.musicVolume)
+  audio.setMusicEnabled?.(prefs.music)
+  audio.syncEnabled?.(prefs.sound)
+  syncMusic()
   $('sound').classList.toggle('muted',!prefs.sound)
   $('sound').setAttribute('aria-pressed',String(prefs.sound))
   if(!prefs.sound)audio.drive(null)
@@ -196,21 +236,46 @@ function syncAudio(){
 }
 function sound(){
   prefs.sound=!prefs.sound;syncAudio();save()
-  if(prefs.sound){audio.start();audio.beep(610)}
+  if(prefs.sound){audio.start();syncMusic();audio.beep(610)}
   toast('Audio '+(prefs.sound?'on':'off'))
 }
-function settings(){
+function settings(returnTo=null){
+  settingsReturnTo=returnTo==='pause'?'pause':null
+  const sfxPct=Math.round(prefs.sfxVolume*100),musPct=Math.round(prefs.musicVolume*100)
   dialog('Settings',`<label class="row">Graphics<select id="quality">${['High','Medium','Low'].map(q=>`<option ${q===prefs.quality?'selected':''}>${q}</option>`).join('')}</select></label>
   <label class="row">Handling<select id="assist"><option>Assisted</option><option>Natural grip</option></select></label>
   <label class="row">Camera<select id="cam"><option>Chase</option><option>Wide</option><option>Hood</option></select></label>
   <label class="row">Cabin audio<select id="audio"><option>On</option><option>Off</option></select></label>
-  <p style="margin-top:20px">Assisted handling adds grip and helps follow bends. Natural grip uses planetary traction scaled by local gravity and manual steering. Both modes use real planetary gravity in flight.</p>
-  <button class="primary" id="apply">Save settings</button>
+  <label class="row">Engine volume<span class="vol-wrap"><input id="sfx-vol" type="range" min="0" max="100" value="${sfxPct}"><span id="sfx-vol-val" class="vol-val">${sfxPct}%</span></span></label>
+  <label class="row">Music<select id="music"><option>On</option><option>Off</option></select></label>
+  <label class="row">Music volume<span class="vol-wrap"><input id="music-vol" type="range" min="0" max="100" value="${musPct}"><span id="music-vol-val" class="vol-val">${musPct}%</span></span></label>
+  <p style="margin-top:20px">Assisted handling adds grip and helps follow bends. Natural grip uses planetary traction scaled by local gravity and manual steering. Both modes use real planetary gravity in flight.${settingsReturnTo==='pause'?' Handling changes apply on your next run.':''}</p>
+  <button class="primary" id="apply">${settingsReturnTo==='pause'?'Save & back':'Save settings'}</button>
   <details class="credits"><summary>Sound &amp; material credits</summary><p>Engine loop by qubodup (<a href="https://opengameart.org/content/car-engine-loop-96khz-4s" target="_blank" rel="noopener">source</a>, <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>), mixed to mono, filtered and looped. Idle by domasx2, CC0. Moon 02 by Poly Haven, CC0.</p></details>`)
-  $('cam').selectedIndex=prefs.camera;$('assist').selectedIndex=+!prefs.assist;$('audio').selectedIndex=+!prefs.sound
+  $('cam').selectedIndex=prefs.camera;$('assist').selectedIndex=+!prefs.assist;$('audio').selectedIndex=+!prefs.sound;$('music').selectedIndex=+!prefs.music
+  const origSfx=prefs.sfxVolume,origMus=prefs.musicVolume
+  $('sfx-vol').oninput=()=>{
+    const v=clamp(+$('sfx-vol').value/100,0,1)
+    $('sfx-vol-val').textContent=Math.round(v*100)+'%'
+    audio.setSfxVolume?.(v)
+  }
+  $('music-vol').oninput=()=>{
+    const v=clamp(+$('music-vol').value/100,0,1)
+    $('music-vol-val').textContent=Math.round(v*100)+'%'
+    audio.setMusicVolume?.(v)
+  }
+  document.querySelector('.close').onclick=()=>{
+    prefs.sfxVolume=origSfx;prefs.musicVolume=origMus
+    audio.setSfxVolume?.(origSfx);audio.setMusicVolume?.(origMus)
+    document.querySelector('.close').onclick=close
+    close()
+  }
   $('apply').onclick=()=>{
     prefs.quality=$('quality').value;prefs.assist=!$('assist').selectedIndex
-    prefs.camera=$('cam').selectedIndex;prefs.sound=!$('audio').selectedIndex
+    prefs.camera=$('cam').selectedIndex;prefs.sound=!$('audio').selectedIndex;prefs.music=!$('music').selectedIndex
+    prefs.sfxVolume=clamp(+$('sfx-vol').value/100,0,1);prefs.musicVolume=clamp(+$('music-vol').value/100,0,1)
+    document.querySelector('.close').onclick=close
+    view?.resize(prefs.quality)
     syncAudio();save();cards();close()
     if(prefs.sound){unlockAudio();audio.beep(520,.08)}
   }
@@ -274,6 +339,8 @@ function garage(activeTab='car',preview={}){
   if(!init())return
   document.querySelector('.modal-card')?.classList.remove('challenges-modal')
   mode='garage';$('menu').hidden=true;$('hud').hidden=true;$('modal').classList.add('showroom')
+  $('world').classList.add('garage-drag')
+  syncMusic()
   const activeCarId=preview.car||prefs.equipped.car
   const car=cars[carIndexById(activeCarId)]
   const look=resolvedCosmetics(prefs,preview)
@@ -282,6 +349,8 @@ function garage(activeTab='car',preview={}){
   const previewId=preview[activeTab]
   const activeId=previewId||prefs.equipped[activeTab]
   const previewLocked=previewId&&!isUnlocked(prefs,activeTab,previewId)?getCosmetic(activeTab,previewId):null
+  const hasLockedPreview=Object.entries(preview).some(([cat,id])=>id&&!isUnlocked(prefs,cat,id))
+  const equippedCarName=cars[carIndexById(prefs.equipped.car)].name
   const canAfford=previewLocked&&prefs.money>=previewLocked.price
   dialog(car.name,`<p>${car.detail}</p>
     <div class="garage-wallet"><span>Credits</span><b id="garage-balance">$${prefs.money}</b></div>
@@ -300,7 +369,8 @@ function garage(activeTab='car',preview={}){
       return `<button class="${cls}" data-cosmetic="${item.id}" aria-pressed="${activeId===item.id}">${icon}<span class="item-info"><span class="item-name">${item.name}</span><span class="item-meta">${status}</span></span></button>`
     }).join('')}</div>
     ${previewLocked?`<button id="unlock-item" class="primary unlock-btn ${canAfford?'':'insufficient'}">${canAfford?`Unlock ${previewLocked.name} · $${previewLocked.price}`:`Need $${previewLocked.price-prefs.money} more ($${previewLocked.price})`}</button>`:''}
-    <button id="equip" class="primary">Use this car</button>`,'Garage  /  '+car.number)
+    <button id="equip" class="${hasLockedPreview?'secondary':'primary'}">${hasLockedPreview?`Use equipped · ${equippedCarName}`:'Use this car'}</button>
+    <button id="garage-exit" class="secondary">Back to menu</button>`,'Garage  /  '+car.number)
   syncWallet()
   document.querySelectorAll('.cosmetic-tab').forEach(el=>el.onclick=()=>{
     audio.beep(440,.06);garage(el.dataset.tab,preview)
@@ -330,7 +400,13 @@ function garage(activeTab='car',preview={}){
       }
     }
   }
-  $('equip').onclick=()=>{prefs.car=carIndexById(prefs.equipped.car);save();close();toast(cars[prefs.car].name+' ready')}
+  $('equip').onclick=()=>{
+    prefs.car=carIndexById(prefs.equipped.car)
+    save();audio.beep(620,.08)
+    toast(cars[prefs.car].name+' equipped')
+    garage(activeTab,{})
+  }
+  $('garage-exit').onclick=close
 }
 function start(){
   if(mode==='loading')return
@@ -342,15 +418,25 @@ function start(){
   if(prefs.sound)audio.start()
   keys.clear();boostHeld=false;$('modal').hidden=true
   if(!init())return
-  mode='loading';$('loading').hidden=false
+  mode='loading';$('loading').hidden=false;syncMusic()
   const planet=getPlanet(prefs.planet),track=getCircuits(planet.id)[prefs.course]
   const trackName=planetTrackName(planet.id,track.id)
   requestAnimationFrame(()=>requestAnimationFrame(()=>{
     try{
       race=newRace(track,prefs.car,prefs.assist,prefs.gameMode,planet.id)
-      if(race.mode==='trial'){trialRun=trialCourse===planet.id+'-'+track.id?trialRun+1:1;trialCourse=planet.id+'-'+track.id}
+      if(race.mode==='trial'){
+        trialRun=trialCourse===planet.id+'-'+track.id?trialRun+1:1;trialCourse=planet.id+'-'+track.id
+        const ttKey=recordKey(track,race.assist,'trial',planet.id)
+        race.splitTracker=createSplitTracker(track.gates,prefs.splits[ttKey])
+        race.ghostRecorder=createGhostRecorder()
+        race.pbGhost=prefs.ghosts[ttKey]||null
+        race.ghostPose=null
+        race.splitUntil=0;race.splitLabel='';race.splitAhead=null
+      }
+      $('split-delta').hidden=true
       const look=resolvedCosmetics(prefs)
       view.load(race,look)
+      $('world').classList.remove('garage-drag','dragging');garageDrag=null
       const hudCol=look.boost?.hud||'#38d9ff'
       $('boost-bar').style.setProperty?.('--boost-color',hudCol)
       $('boost-bar').classList.toggle('rainbow',look.boost?.style==='rainbow')
@@ -361,7 +447,7 @@ function start(){
       $('menu').hidden=true;$('hud').hidden=false
       document.activeElement?.blur?.()
       render(1/60)
-      mode='race';last=performance.now();acc=0;audio.beep(420)
+      mode='race';last=performance.now();acc=0;syncMusic();audio.beep(420)
     }catch(err){
       console.error(err)
       home('track')
@@ -371,9 +457,9 @@ function start(){
     }finally{$('loading').hidden=true}
   }))
 }
-function pause(){
-  if(mode!=='race')return
-  mode='paused';keys.clear();boostHeld=false;audio.drive(null);syncAudioAttr()
+function pause(fromSettings=false){
+  if(!fromSettings&&mode!=='race')return
+  mode='paused';settingsReturnTo=null;keys.clear();boostHeld=false;audio.drive(null);syncMusic();syncAudioAttr()
   const planet=race.planet||getPlanet(prefs.planet),trackName=planetTrackName(planet.id,race.track.id)
   if(race.mode==='trial'){
     const best=prefs.best[recordKey(race.track,race.assist,'trial',planet.id)]
@@ -383,6 +469,7 @@ function pause(){
       <p style="margin-top:12px">Front hits reduce power, side hits reduce grip and rear hits lower top speed. Recovery keeps damage. Restart to repair.</p>
       <button class="primary" id="resume">Resume run</button>
       <button class="secondary" id="recover">Recover car</button>
+      <button class="secondary" id="pause-settings">Settings</button>
       <button class="secondary" id="retry">Restart run</button>
       <button class="secondary" id="exit">Circuit select</button>`,'Time Trials  /  Run #'+trialRun)
   }else{
@@ -391,21 +478,22 @@ function pause(){
       <p style="margin-top:12px">Front hits reduce power, side hits reduce grip and rear hits lower top speed. Recovery keeps damage. Restart to repair.</p>
       <button class="primary" id="resume">Resume race</button>
       <button class="secondary" id="recover">Recover car</button>
+      <button class="secondary" id="pause-settings">Settings</button>
       <button class="secondary" id="retry">Restart race</button>
-      <button class="secondary" id="exit">Circuit select</button>`)
+      <button class="secondary" id="exit">Circuit select</button>`,planet.name+'  /  Solar Rush')
   }
-  $('resume').onclick=close;$('retry').onclick=start;$('exit').onclick=()=>home('track')
+  $('resume').onclick=close;$('pause-settings').onclick=()=>settings('pause');$('retry').onclick=start;$('exit').onclick=()=>home('track')
   $('recover').onclick=()=>{if(race.time>0)recover(race);close()}
 }
 function finish(){
-  boostHeld=false;mode='results';audio.drive(null);audio.beep(830,.55)
+  boostHeld=false;mode='results';audio.drive(null);syncMusic();audio.beep(830,.55)
   const t=race.track,time=race.drivers[0].finish,planet=race.planet||getPlanet(prefs.planet)
   const trackName=planetTrackName(planet.id,t.id)
   if(!race.recorded){
     race.recorded=true
     const ttPrev=race.mode==='trial'?prefs.best[recordKey(t,race.assist,'trial',planet.id)]:null
     race.newlyCompleted=recordRunForChallenges(prefs,{
-      trackId:t.id,mode:race.mode,assist:race.assist,place:race.place,finishTime:time,
+      planetId:planet.id,trackId:t.id,mode:race.mode,assist:race.assist,place:race.place,finishTime:time,
       beatRecord:Boolean(ttPrev&&time<ttPrev),damage:race.drivers[0].damage,hits:race.hits,
       bestAir:race.bestAir,bestDrift:race.bestDrift,rotations:race.rotations,
       boosts:race.boosts||0,topSpeedKmh:Math.round((race.topSpeed||0)*3.6)
@@ -434,7 +522,17 @@ function finish(){
     const key=recordKey(t,race.assist,'trial',planet.id)
     const prevBest=prefs.best[key]
     const record=!prevBest||time<prevBest
-    if(record){prefs.best[key]=time;save()}
+    if(record){
+      prefs.best[key]=time
+      const splits=race.splitTracker?.getSplits?.()
+      if(splits?.length)prefs.splits[key]=splits
+      const ghost=race.ghostRecorder?.exportFrames?.()
+      if(ghost?.frames?.length){
+        prefs.ghosts[key]=ghost
+        trimGhostStorage(prefs.ghosts,key,12)
+      }
+      save()
+    }
     const diff=prevBest?time-prevBest:0
     const title=!prevBest?'Record Set':record?'New Record!':'Run Complete'
     const deltaRow=prevBest?`<div class="row ${record?'record-beat':'record-miss'}">${record?'Improvement':'Off best'}<b>${diff<=0?'−':'+'}${Math.abs(diff).toFixed(2)} s</b></div>`:''
@@ -565,6 +663,13 @@ function render(dt){
   $('recovery').classList.toggle('fade',p.missed>0&&p.missed<.68)
   const wrong=Math.cos(p.yaw-t.at(p.s).yaw)*p.v<-1
   $('stunt').textContent=p.air?'AIR  /  '+p.air.toFixed(2)+' S'+(Math.abs(p.rotation)>.2?'  /  '+Math.round(Math.abs(p.rotation)*180/Math.PI)+'°':''):wrong?'WRONG WAY':time<race.until?race.notice:''
+  const showSplit=race.mode==='trial'&&race.splitLabel&&time<race.splitUntil
+  $('split-delta').hidden=!showSplit
+  if(showSplit){
+    $('split-delta').textContent=race.splitLabel
+    $('split-delta').classList.toggle('ahead',race.splitAhead===true)
+    $('split-delta').classList.toggle('behind',race.splitAhead===false)
+  }
   minimap()
 }
 function loop(now){
@@ -576,8 +681,20 @@ function loop(now){
   const input={gas:+keys.has('KeyW'),reverse:+keys.has('KeyS'),steer:+keys.has('KeyD')-keys.has('KeyA'),brake:keys.has('Space'),drift:keys.has('ShiftLeft')||keys.has('ShiftRight'),boost:boostHeld||keys.has('BoostTouch')}
   acc+=dt
   while(acc>=step&&!race.drivers[0].finish){tick(race,input);acc-=step}
+  if(race.mode==='trial'){
+    const p=race.drivers[0]
+    race.ghostRecorder?.sample(race.time,p)
+    race.ghostPose=sampleGhostPose(race.pbGhost,race.time)
+    const split=race.splitTracker?.recordGate(p.gate,race.time)
+    if(split?.label){
+      race.splitLabel=split.label
+      race.splitAhead=split.ahead
+      race.splitUntil=race.time+1.8
+    }
+  }
   render(dt)
   audio.drive(race.drivers[0])
+  syncMusic()
   syncAudioAttr()
   if(race.drivers[0].finish)finish()
 }
@@ -594,7 +711,12 @@ addEventListener('keydown',e=>{
     e.preventDefault();keys.add(code)
   }
   if(e.repeat)return
-  if(code==='Escape'){if(!$('modal').hidden)close();else pause();return}
+  if(code==='Escape'){
+    if(!$('modal').hidden)close()
+    else if(mode==='race')pause()
+    else if(mode==='menu'&&menuStep==='track'){menuStep='planet';syncMenuStep();renderPlanets();audio.beep(360,.06)}
+    return
+  }
   if(code==='KeyM')sound()
   if(code==='KeyF')fullscreen()
   if(mode==='race'){
@@ -608,10 +730,9 @@ addEventListener('keydown',e=>{
         const idx=Math.max(0,planets.findIndex(p=>p.id===prefs.planet))
         prefs.planet=planets[(idx+(code==='KeyA'?planets.length-1:1))%planets.length].id
         if(!isTrackUnlocked(prefs,prefs.course,prefs.planet))prefs.course=0
-        renderPlanets();save()
+        renderPlanets();save();syncMusic()
       }
     }else{
-      if(code==='Escape'){menuStep='planet';syncMenuStep();renderPlanets();audio.beep(360,.06);return}
       if(code==='Enter'&&document.activeElement===document.body)start()
       const stepBy=code==='KeyA'?-1:code==='KeyD'?1:code==='KeyW'?-3:code==='KeyS'?3:0
       if(stepBy){
@@ -619,7 +740,7 @@ addEventListener('keydown',e=>{
         for(let tries=0;tries<circuits.length&&!isTrackUnlocked(prefs,next,prefs.planet);tries++){
           next=(next+Math.sign(stepBy)+circuits.length)%circuits.length
         }
-        if(isTrackUnlocked(prefs,next,prefs.planet)){prefs.course=next;cards();save()}
+        if(isTrackUnlocked(prefs,next,prefs.planet)){prefs.course=next;cards();save();syncMusic()}
       }
     }
   }
@@ -629,10 +750,16 @@ addEventListener('pointerdown',e=>{
   if(prefs.sound&&(!audio.ctx||audio.ctx.state!=='running'))unlockAudio()
   if(e.button===0&&mode==='race'&&$('modal').hidden&&!e.target?.closest?.('button'))boostHeld=true
 })
+addEventListener('click',()=>{
+  if(prefs.sound&&(!audio.ctx||audio.ctx.state!=='running'))unlockAudio()
+})
+addEventListener('touchstart',()=>{
+  if(prefs.sound&&(!audio.ctx||audio.ctx.state!=='running'))unlockAudio()
+},{passive:true})
 addEventListener('pointerup',e=>{if(e.button===0)boostHeld=false})
 addEventListener('pointercancel',()=>{boostHeld=false})
 addEventListener('blur',()=>{keys.clear();boostHeld=false;pause()})
-document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()})
+document.addEventListener('visibilitychange',()=>{if(document.hidden)pause();syncMusic()})
 addEventListener('resize',()=>view?.resize())
 for(const b of document.querySelectorAll('[data-key]')){
   b.onpointerdown=e=>{e.preventDefault();unlockAudio();b.setPointerCapture(e.pointerId);keys.add(b.dataset.key)}
@@ -641,9 +768,25 @@ for(const b of document.querySelectorAll('[data-key]')){
 }
 $('modal').onclick=e=>{if(e.target===$('modal')&&mode!=='garage')close()}
 document.querySelector('.close').onclick=close
-$('play').onclick=()=>{if(prefs.gameMode!=='race'){prefs.gameMode='race';save();syncMode();cards();audio.beep(480,.07)}(menuStep==='planet'?document.querySelector('.planet-card.selected'):document.querySelector('.course.selected'))?.focus?.()}
-$('trials').onclick=()=>{if(prefs.gameMode!=='trial'){prefs.gameMode='trial';save();syncMode();cards();audio.beep(540,.07)}(menuStep==='planet'?document.querySelector('.planet-card.selected'):document.querySelector('.course.selected'))?.focus?.()}
+$('world').onpointerdown=e=>{
+  if(mode!=='garage')return
+  garageDrag={id:e.pointerId,x:e.clientX,y:e.clientY}
+  $('world').classList.add('dragging')
+  $('world').setPointerCapture?.(e.pointerId)
+}
+$('world').onpointermove=e=>{
+  if(mode!=='garage'||!garageDrag||e.pointerId!==garageDrag.id)return
+  view?.dragGarage?.(e.clientX-garageDrag.x,e.clientY-garageDrag.y)
+  garageDrag.x=e.clientX;garageDrag.y=e.clientY
+}
+$('world').onpointerup=$('world').onpointercancel=$('world').onlostpointercapture=()=>{
+  garageDrag=null;$('world').classList.remove('dragging')
+}
+$('touch-cam').onclick=()=>{prefs.camera=(prefs.camera+1)%3;save();toast('Camera: '+['Chase','Wide','Hood'][prefs.camera]);audio.beep(460,.06)}
+$('touch-recover').onclick=()=>{if(mode==='race'&&race.time>0){recover(race);audio.beep(340,.08)}}
+$('play').onclick=()=>{if(prefs.gameMode!=='race'){prefs.gameMode='race';save();syncMode();cards();syncMusic();audio.beep(480,.07)}(menuStep==='planet'?document.querySelector('.planet-card.selected'):document.querySelector('.course.selected'))?.focus?.()}
+$('trials').onclick=()=>{if(prefs.gameMode!=='trial'){prefs.gameMode='trial';save();syncMode();cards();syncMusic();audio.beep(540,.07)}(menuStep==='planet'?document.querySelector('.planet-card.selected'):document.querySelector('.course.selected'))?.focus?.()}
 $('back-planets').onclick=()=>{menuStep='planet';syncMenuStep();renderPlanets();audio.beep(360,.06)}
-$('start').onclick=()=>{if(menuStep==='planet'){menuStep='track';syncMenuStep();renderPlanets();cards();audio.beep(480,.07)}else start()};$('pause').onclick=pause;$('challenges').onclick=()=>challengesModal();$('garage').onclick=()=>garage();$('wallet').onclick=()=>garage()
+$('start').onclick=()=>{if(menuStep==='planet'){menuStep='track';syncMenuStep();renderPlanets();cards();audio.beep(480,.07)}else start()};$('pause').onclick=()=>pause();$('challenges').onclick=()=>challengesModal();$('garage').onclick=()=>garage();$('wallet').onclick=()=>garage()
 $('settings').onclick=settings;$('how').onclick=help;$('sound').onclick=sound;$('fullscreen').onclick=fullscreen
 syncAudio();home('planet');requestAnimationFrame(loop)
