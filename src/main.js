@@ -4,7 +4,7 @@ import {planets,getPlanet,planetTrackName,normalizeWorldUnlocks,top2TracksForPla
 import {View} from './view'
 import {paintColors} from './vehicle'
 import {AudioBus} from './audio'
-import {categories,cosmetics,normalizeProgress,isUnlocked,awardRacePayout,purchaseCosmetic,equipCosmetic,resolvedCosmetics,getCosmetic,carIndexById} from './economy.js'
+import {categories,cosmetics,normalizeProgress,isUnlocked,awardRacePayout,purchaseCosmetic,equipCosmetic,resolvedCosmetics,getCosmetic,carIndexById,setCustomColor,clearCustomColors,normalizeHex} from './economy.js'
 import {normalizeChallenges,recordRunForChallenges,listChallenges,claimableCount,claimChallenge,nextDailyReset,nextWeeklyReset} from './challenges.js'
 import {boostHudState} from './boost.js'
 import {createSplitTracker,createGhostRecorder,sampleGhostPose,trimGhostStorage} from './timeTrial.js'
@@ -15,7 +15,7 @@ const clock=t=>pad(Math.floor(t/60))+':'+pad(Math.floor(t%60))+'.'+pad(Math.floo
 const keys=new Set()
 const audio=new AudioBus()
 if(typeof window!=='undefined')window.__seleneAudio=audio
-const prefs={course:0,planet:'moon',car:0,paint:0,quality:'High',assist:true,sound:true,music:true,sfxVolume:1,musicVolume:1,camera:0,gameMode:'race',best:{},splits:{},ghosts:{},top2ByPlanet:{},money:0,unlocked:{car:['apex','vega','atlas'],body:['pearl'],decal:['stock'],tires:['regolith'],boost:['ion']},equipped:{car:'apex',body:'pearl',decal:'stock',tires:'regolith',boost:'ion'}}
+const prefs={course:0,planet:'moon',car:0,paint:0,quality:'High',assist:true,sound:true,music:true,sfxVolume:1,musicVolume:1,camera:0,gameMode:'race',best:{},splits:{},ghosts:{},top2ByPlanet:{},money:0,customColors:{primary:null,secondary:null},unlocked:{car:['apex','vega','atlas'],body:['pearl'],decal:['stock'],tires:['regolith'],boost:['ion']},equipped:{car:'apex',body:'pearl',decal:'stock',tires:'regolith',boost:'ion'}}
 try{Object.assign(prefs,JSON.parse(localStorage.getItem('selene.race.v1')))}catch{}
 prefs.sound=prefs.sound!==false
 prefs.music=prefs.music!==false
@@ -352,12 +352,29 @@ function garage(activeTab='car',preview={}){
   const hasLockedPreview=Object.entries(preview).some(([cat,id])=>id&&!isUnlocked(prefs,cat,id))
   const equippedCarName=cars[carIndexById(prefs.equipped.car)].name
   const canAfford=previewLocked&&prefs.money>=previewLocked.price
+  const hasCustomColors=Boolean(prefs.customColors?.primary||prefs.customColors?.secondary)
+  const activePrimary=normalizeHex(look.body.color)||'#f2eee6'
+  const activeSecondary=normalizeHex(look.decal.color)||normalizeHex(look.body.accent)||'#ff4b0a'
+  const customPaintHtml=activeTab==='body'?`<div class="custom-paint-box">
+      <div class="custom-paint-head"><span>Custom Paint</span><button type="button" id="reset-custom-colors" class="custom-paint-reset" ${hasCustomColors?'':'disabled'}>Reset</button></div>
+      <div class="custom-paint-row">
+        <label class="color-pick-card" for="custom-primary">
+          <span class="color-input-wrap"><input id="custom-primary" type="color" value="${activePrimary}" aria-label="Primary body color"></span>
+          <span class="color-pick-info"><span class="color-pick-label">Primary</span><span id="custom-primary-hex" class="color-hex">${activePrimary.toUpperCase()}</span></span>
+        </label>
+        <label class="color-pick-card" for="custom-secondary">
+          <span class="color-input-wrap"><input id="custom-secondary" type="color" value="${activeSecondary}" aria-label="Secondary accent color"></span>
+          <span class="color-pick-info"><span class="color-pick-label">Secondary · Accents</span><span id="custom-secondary-hex" class="color-hex">${activeSecondary.toUpperCase()}</span></span>
+        </label>
+      </div>
+    </div>`:''
   dialog(car.name,`<p>${car.detail}</p>
     <div class="garage-wallet"><span>Credits</span><b id="garage-balance">$${prefs.money}</b></div>
     <div class="row">Top speed<b>${Math.round(car.speed*3.6)} km/h</b></div>
     <div class="row">Peak acceleration<b>${car.power} m/s²</b></div>
     <div class="row">Base grip<b>${car.grip}</b></div>
     <div class="cosmetic-tabs" role="tablist">${categories.map(cat=>`<button class="cosmetic-tab ${cat.id===activeTab?'active':''}" role="tab" aria-selected="${cat.id===activeTab}" data-tab="${cat.id}">${cat.label}</button>`).join('')}</div>
+    ${customPaintHtml}
     <div class="cosmetic-grid">${items.map(item=>{
       const owned=isUnlocked(prefs,activeTab,item.id)
       const equipped=prefs.equipped[activeTab]===item.id&&!previewLocked
@@ -375,6 +392,30 @@ function garage(activeTab='car',preview={}){
   document.querySelectorAll('.cosmetic-tab').forEach(el=>el.onclick=()=>{
     audio.beep(440,.06);garage(el.dataset.tab,preview)
   })
+  if(activeTab==='body'){
+    const bindPicker=(id,slot,hexId)=>{
+      const input=$(id),hexEl=$(hexId),resetBtn=$('reset-custom-colors')
+      if(!input)return
+      let clearedPreview=false
+      input.oninput=()=>{
+        if(preview.body){delete preview.body;clearedPreview=true}
+        const res=setCustomColor(prefs,slot,input.value)
+        if(!res.ok)return
+        if(hexEl)hexEl.textContent=res.color.toUpperCase()
+        if(resetBtn)resetBtn.disabled=false
+        view.setGarageLook?.(car,resolvedCosmetics(prefs,preview))
+      }
+      input.onchange=()=>{
+        save();audio.beep(520,.06)
+        if(clearedPreview){clearedPreview=false;garage('body',preview)}
+      }
+    }
+    bindPicker('custom-primary','primary','custom-primary-hex')
+    bindPicker('custom-secondary','secondary','custom-secondary-hex')
+    if($('reset-custom-colors'))$('reset-custom-colors').onclick=()=>{
+      clearCustomColors(prefs);delete preview.body;save();audio.beep(420,.06);garage('body',preview)
+    }
+  }
   document.querySelectorAll('[data-cosmetic]').forEach(el=>el.onclick=()=>{
     const id=el.dataset.cosmetic
     if(isUnlocked(prefs,activeTab,id)){

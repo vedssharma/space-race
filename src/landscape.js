@@ -4,9 +4,9 @@ import {mesh,metal,box,batch} from './vehicle'
 import {clamp,rampRise} from './race'
 import {boostPadRespawn} from './boost.js'
 import {terrainHeight} from './tracks.js'
-import {getPlanet} from './planets.js'
+import {getPlanet,planetTrackName} from './planets.js'
 import {earthLocations,earthVisualsFor,cityBuildingTexture} from './earthThemes.js'
-import {cityGroundTexture,buildCityDistricts} from './cityBuilder.js'
+import {cityGroundTexture,cityGroundNormalTexture,buildCityDistricts,buildSanFranciscoDistrict} from './cityBuilder.js'
 export {cityBuildingTexture}
 import launch from './assets/launch.png'
 import lunarDiffuse from './assets/moon_02_diff_1k.jpg'
@@ -32,12 +32,47 @@ function noise(x,y,mask=255){
   const ix=a&mask,jx=(a+1)&mask,iy=(b&mask)*256,jy=((b+1)&mask)*256
   return (values[ix+iy]*(1-u)+values[jx+iy]*u)*(1-v)+(values[ix+jy]*(1-u)+values[jx+jy]*u)*v
 }
-function texture(w,h,paint){
+function texture(w,h,paint,srgb=true){
   const c=document.createElement('canvas');c.width=w;c.height=h
   paint(c.getContext('2d'),w,h)
   const tex=new T.CanvasTexture(c)
-  tex.wrapS=tex.wrapT=T.RepeatWrapping;tex.colorSpace=T.SRGBColorSpace;tex.anisotropy=8
+  tex.wrapS=tex.wrapT=T.RepeatWrapping
+  tex.colorSpace=srgb?T.SRGBColorSpace:T.NoColorSpace
+  tex.anisotropy=8
   return tex
+}
+function heightCanvasToNormal(heightC,strength=2.2){
+  const w=heightC.width,h=heightC.height
+  const src=heightC.getContext('2d').getImageData(0,0,w,h).data
+  const outC=document.createElement('canvas');outC.width=w;outC.height=h
+  const outCtx=outC.getContext('2d'),img=outCtx.createImageData(w,h),dst=img.data
+  const smp=(x,y)=>src[((((y%h)+h)%h)*w+(((x%w)+w)%w))*4]/255
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const dx=(smp(x+1,y)-smp(x-1,y))*strength
+    const dy=(smp(x,y+1)-smp(x,y-1))*strength
+    let nx=-dx,ny=dy,nz=1
+    const inv=1/Math.hypot(nx,ny,nz),i=(y*w+x)*4
+    dst[i]=Math.round((nx*inv*.5+.5)*255)
+    dst[i+1]=Math.round((ny*inv*.5+.5)*255)
+    dst[i+2]=Math.round((nz*inv*.5+.5)*255)
+    dst[i+3]=255
+  }
+  outCtx.putImageData(img,0,0)
+  const tex=new T.CanvasTexture(outC)
+  tex.wrapS=tex.wrapT=T.RepeatWrapping;tex.colorSpace=T.NoColorSpace;tex.anisotropy=8
+  return tex
+}
+function waterNormalTexture(){
+  const w=256,h=256,hc=document.createElement('canvas');hc.width=w;hc.height=h
+  const ctx=hc.getContext('2d'),img=ctx.createImageData(w,h),px=img.data
+  for(let y=0,j=0;y<h;y++)for(let x=0;x<w;x++,j+=4){
+    const u=x/w*PI*2,v=y/h*PI*2
+    const wave=sin(u*3+v*2)*.26+cos(u*5-v*3)*.18+sin(u*9+v*7)*.11+cos(u*2-v*8)*.16+noise(x/8,y/8,31)*.32
+    const val=clamp(128+wave*105,0,255)
+    px[j]=px[j+1]=px[j+2]=val;px[j+3]=255
+  }
+  ctx.putImageData(img,0,0)
+  return heightCanvasToNormal(hc,2.8)
 }
 function dust(rough){
   return texture(1024,1024,(ctx,w,h)=>{
@@ -54,9 +89,8 @@ function dust(rough){
       tint+=stripe+(inRut?(tread?-24:-12):abs(rut-43)<12?6:0)-max(0,abs(x-512)-435)*.41
       pixels[j]=tint;pixels[j+1]=tint*.984;pixels[j+2]=tint*.983;pixels[j+3]=255
       if(rPix){
-        // Compacted tire ruts catch low-angle sunlight; loose shoulders stay powdery matte.
         const shoulder=clamp((abs(x-512)-390)/95,0,1)
-        const roughVal=clamp((inRut?172:218)+shoulder*34+(rand()-.5)*18,155,254)
+        const roughVal=clamp((inRut?168:218)+shoulder*34+(rand()-.5)*18,150,254)
         rPix[j]=rPix[j+1]=rPix[j+2]=roughVal;rPix[j+3]=255
       }
     }
@@ -68,44 +102,162 @@ function dust(rough){
         ctx.fillStyle=rand()>.5?'#d6d2cb99':'#a6a5a188';ctx.beginPath();ctx.arc(x,y,r*.76,0,PI*2);ctx.fill()
       }
     }
-  })
+  },!rough)
 }
-function earthGroundTexture(){
-  return texture(512,512,(ctx,w,h)=>{
-    const data=ctx.createImageData(w,h),px=data.data
-    for(let y=0,j=0;y<h;y++)for(let x=0;x<w;x++,j+=4){
-      const n=210+noise(x/5,y/5)*24+noise(x/20,y/20,63)*16+(rand()-.5)*22
-      px[j]=px[j+1]=px[j+2]=clamp(n,145,252);px[j+3]=255
+function earthBiomeTextures(terrainMode='coastal'){
+  const w=512,h=512
+  const diffC=document.createElement('canvas');diffC.width=w;diffC.height=h
+  const dCtx=diffC.getContext('2d'),dImg=dCtx.createImageData(w,h),dPx=dImg.data
+  const hc=document.createElement('canvas');hc.width=w;hc.height=h
+  const hCtx=hc.getContext('2d'),hImg=hCtx.createImageData(w,h),hPx=hImg.data
+
+  for(let y=0,j=0;y<h;y++)for(let x=0;x<w;x++,j+=4){
+    let lum=212,ht=128
+    if(terrainMode==='dunes'){
+      // Wind-rippled Sahara sand micro-ripples
+      const ripple=sin(y*.38+sin(x*.06)*2.4)*.55+sin(y*.19+noise(x/22,y/22,63)*3.0)*.45
+      lum=218+ripple*18+(rand()-.5)*14
+      ht=128+ripple*78+(rand()-.5)*16
+    }else if(terrainMode==='canyon'){
+      // Stratified sedimentary sandstone & desert grit
+      const strata=sin(y*.22+noise(x/18,y/18,63)*2.2)*.5+noise(x/6,y/6,63)*.6
+      lum=208+strata*26+(rand()-.5)*22
+      ht=128+strata*70+(rand()-.5)*24
+    }else{
+      // Organic grass/meadow/moss & rocky scree detail
+      const clump=noise(x/5,y/5)*34+noise(x/18,y/18,63)*22+noise(x/48,y/48,15)*14
+      lum=212+clump+(rand()-.5)*26
+      ht=128+clump*1.9+(rand()-.5)*28
     }
-    ctx.putImageData(data,0,0)
-  })
+    dPx[j]=dPx[j+1]=dPx[j+2]=clamp(lum,140,254);dPx[j+3]=255
+    hPx[j]=hPx[j+1]=hPx[j+2]=clamp(ht,0,255);hPx[j+3]=255
+  }
+  dCtx.putImageData(dImg,0,0)
+  hCtx.putImageData(hImg,0,0)
+  const map=new T.CanvasTexture(diffC)
+  map.wrapS=map.wrapT=T.RepeatWrapping;map.colorSpace=T.SRGBColorSpace;map.anisotropy=8
+  const normalMap=heightCanvasToNormal(hc,terrainMode==='dunes'?2.4:2.8)
+  return {map,normalMap}
 }
-function earthAsphaltTexture(laneStyle='yellow'){
-  return texture(512,1024,(ctx,w,h)=>{
-    const data=ctx.createImageData(w,h),px=data.data
-    for(let y=0,j=0;y<h;y++)for(let x=0;x<w;x++,j+=4){
-      const agg=noise(x/2,y/2)*14+(rand()-.5)*18
-      const rut=abs(x-w*.32)<36||abs(x-w*.68)<36?-9:0
-      const v=clamp(54+agg+rut,28,88)
-      px[j]=v;px[j+1]=v+1;px[j+2]=v+4;px[j+3]=255
+
+/**
+ * Generates authentic road albedo, normal, and roughness maps tailored to each real-world Earth location.
+ */
+function earthRoadTextures(roadStyle='california'){
+  const w=512,h=1024
+  const dC=document.createElement('canvas');dC.width=w;dC.height=h
+  const dCtx=dC.getContext('2d'),dImg=dCtx.createImageData(w,h),dPx=dImg.data
+  const rC=document.createElement('canvas');rC.width=w;rC.height=h
+  const rCtx=rC.getContext('2d'),rImg=rCtx.createImageData(w,h),rPx=rImg.data
+  const hC=document.createElement('canvas');hC.width=w;hC.height=h
+  const hCtx=hC.getContext('2d'),hImg=hCtx.createImageData(w,h),hPx=hImg.data
+
+  const isCobble=roadStyle==='paris_cobble'
+  const isDesert=roadStyle==='desert_tarmac'||roadStyle==='arizona'
+  const isAlpine=roadStyle==='swiss_pass'
+  const baseV=isCobble?78:roadStyle==='shuto'?46:roadStyle==='nyc_avenue'?50:roadStyle==='arizona'?66:60
+
+  for(let y=0,j=0;y<h;y++)for(let x=0;x<w;x++,j+=4){
+    const agg=noise(x/2,y/2)*14+(rand()-.5)*14
+    const inRut=abs(x-w*.30)<38||abs(x-w*.70)<38
+    const rutDark=inRut?-9:0
+    let v=baseV+agg+rutDark,ht=128+agg*2.4,rg=inRut?(roadStyle==='shuto'?192:212):(roadStyle==='shuto'?226:240)
+    // Subtle road wear & aggregate variation
+    if(isDesert){
+      const shoulderDust=clamp((abs(x-w/2)-170)/86,0,1)
+      const rOff=shoulderDust*(roadStyle==='arizona'?48:54)
+      const gOff=shoulderDust*(roadStyle==='arizona'?22:42)
+      const bOff=shoulderDust*(roadStyle==='arizona'?10:22)
+      dPx[j]=clamp(v+rOff,26,220);dPx[j+1]=clamp(v+gOff,26,200);dPx[j+2]=clamp(v+bOff,28,175);dPx[j+3]=255
+      rg=clamp(rg+shoulderDust*38,130,250)
+    }else if(isAlpine){
+      const frost=clamp((abs(x-w/2)-208)/48,0,1)*noise(x/8,y/8,63)
+      const fAmt=max(0,frost)*95
+      dPx[j]=clamp(v+fAmt,26,230);dPx[j+1]=clamp(v+2+fAmt,26,235);dPx[j+2]=clamp(v+5+fAmt*1.08,30,245);dPx[j+3]=255
+    }else{
+      dPx[j]=clamp(v,24,115);dPx[j+1]=clamp(v+1,25,118);dPx[j+2]=clamp(v+4,28,124);dPx[j+3]=255
     }
-    ctx.putImageData(data,0,0)
-    // Shoulder white stripes
-    ctx.fillStyle=laneStyle==='neon'?'#42e8ff':'#edeae0'
-    ctx.fillRect(16,0,10,h);ctx.fillRect(w-26,0,10,h)
-    // Center lane marking
-    if(laneStyle==='yellow'){
-      ctx.fillStyle='#f0b429'
-      ctx.fillRect(w/2-9,0,5,h);ctx.fillRect(w/2+4,0,5,h)
-    }else if(laneStyle==='white'||laneStyle==='desert'){
-      ctx.fillStyle=laneStyle==='desert'?'#f7d06b':'#f2f4f7'
-      for(let y=24;y<h;y+=128)ctx.fillRect(w/2-5,y,10,64)
-    }else if(laneStyle==='neon'){
-      ctx.fillStyle='#3be8ff'
-      for(let y=20;y<h;y+=112)ctx.fillRect(w/2-5,y,10,58)
+    hPx[j]=hPx[j+1]=hPx[j+2]=clamp(ht,0,255);hPx[j+3]=255
+    rPx[j]=rPx[j+1]=rPx[j+2]=clamp(rg+(rand()-.5)*14,120,250);rPx[j+3]=255
+  }
+  dCtx.putImageData(dImg,0,0)
+  hCtx.putImageData(hImg,0,0)
+  rCtx.putImageData(rImg,0,0)
+
+  if(isCobble){
+    // Authentic Parisian Champs-Élysées granite cobblestones (pavés)
+    const cw=32,ch=20
+    for(let row=0;row<h/ch;row++){
+      const y=row*ch,off=(row%2)*(cw/2)
+      for(let col=-1;col<=w/cw;col++){
+        const x=col*cw+off,shade=62+floor(rand()*28)
+        dCtx.fillStyle=`rgb(${shade+3},${shade+2},${shade})`
+        dCtx.fillRect(x+2,y+2,cw-4,ch-4)
+        hCtx.fillStyle=`rgb(${195+floor(rand()*35)},${195},${195})`
+        hCtx.fillRect(x+2,y+2,cw-4,ch-4)
+        rCtx.fillStyle=`rgb(${168+floor(rand()*40)},170,170)`
+        rCtx.fillRect(x+2,y+2,cw-4,ch-4)
+      }
     }
-  })
+  }else{
+    // Subtle tar-sealed cracks & expansion joints
+    dCtx.strokeStyle='rgba(20,22,26,0.45)';dCtx.lineWidth=2
+    for(let y=128;y<h;y+=256){
+      dCtx.beginPath();dCtx.moveTo(0,y);dCtx.lineTo(w,y);dCtx.stroke()
+      hCtx.strokeStyle='#484848';hCtx.lineWidth=2
+      hCtx.beginPath();hCtx.moveTo(0,y);hCtx.lineTo(w,y);hCtx.stroke()
+    }
+    if(roadStyle==='nyc_avenue'){
+      // Cast-iron manhole covers on Manhattan avenue
+      for(const [mx,my] of [[w*.32,260],[w*.68,740]]){
+        dCtx.fillStyle='#2a2c30';dCtx.beginPath();dCtx.arc(mx,my,16,0,PI*2);dCtx.fill()
+        dCtx.strokeStyle='#5c6066';dCtx.lineWidth=2;dCtx.stroke()
+        hCtx.fillStyle='#f0f0f0';hCtx.beginPath();hCtx.arc(mx,my,15,0,PI*2);hCtx.fill()
+      }
+    }
+    if(roadStyle==='japan_touge'){
+      // Delicate scattered pink sakura petals along mountain pass shoulders
+      for(let i=0;i<160;i++){
+        const px=rand()>.5?18+rand()*52:w-70+rand()*52,py=rand()*h
+        dCtx.fillStyle=rand()>.5?'#f7b8cc':'#fde0e8'
+        dCtx.beginPath();dCtx.ellipse(px,py,3.2,2.0,rand()*PI,0,PI*2);dCtx.fill()
+      }
+    }
+  }
+
+  // Authentic real-world lane markings
+  dCtx.fillStyle='#ebe8de'
+  dCtx.fillRect(16,0,10,h);dCtx.fillRect(w-26,0,10,h)
+  if(roadStyle==='california'||roadStyle==='arizona'||roadStyle==='nyc_avenue'||roadStyle==='yosemite_park'){
+    // US double-yellow centerline
+    dCtx.fillStyle='#e8af28'
+    dCtx.fillRect(w/2-9,0,5,h);dCtx.fillRect(w/2+4,0,5,h)
+  }else if(roadStyle==='japan_touge'){
+    // Authentic Japanese mountain pass solid amber-orange no-passing centerline
+    dCtx.fillStyle='#e68c1e'
+    dCtx.fillRect(w/2-6,0,12,h)
+  }else if(roadStyle==='desert_tarmac'){
+    dCtx.fillStyle='#e8cc78'
+    for(let y=24;y<h;y+=128)dCtx.fillRect(w/2-5,y,10,64)
+  }else{
+    // Shuto Expressway, Swiss Alps & Paris Champs dashed white centerline
+    dCtx.fillStyle='#f0f2f4'
+    for(let y=24;y<h;y+=128)dCtx.fillRect(w/2-5,y,10,68)
+    if(roadStyle==='shuto'){
+      // Crisp Japanese diamond lane marker ahead symbol
+      dCtx.strokeStyle='rgba(242,245,248,0.72)';dCtx.lineWidth=6
+      for(const cx of [w*.26,w*.74]){
+        dCtx.beginPath();dCtx.moveTo(cx,452);dCtx.lineTo(cx+22,512);dCtx.lineTo(cx,572);dCtx.lineTo(cx-22,512);dCtx.closePath();dCtx.stroke()
+      }
+    }
+  }
+
+  const map=new T.CanvasTexture(dC);map.wrapS=map.wrapT=T.RepeatWrapping;map.colorSpace=T.SRGBColorSpace;map.anisotropy=8
+  const roughnessMap=new T.CanvasTexture(rC);roughnessMap.wrapS=roughnessMap.wrapT=T.RepeatWrapping;roughnessMap.colorSpace=T.NoColorSpace;roughnessMap.anisotropy=8
+  const normalMap=heightCanvasToNormal(hC,isCobble?2.8:1.4)
+  return {map,normalMap,roughnessMap}
 }
+
 function mergeParts(parts,keepUv=false){
   const geos=[],mat=new T.Matrix4(),q=new T.Quaternion(),euler=new T.Euler(),pos=new T.Vector3(),scl=new T.Vector3()
   for(const p of parts){
@@ -149,16 +301,14 @@ function mergeParts(parts,keepUv=false){
 function earthPropGeometry(propType,trackId){
   if(propType==='pine'){
     if(trackId===4){
-      // Swiss Alps: tapered brown trunk + 3 stacked evergreen boughs with snow-dusted upper tips.
-      const snowTint=(base,yTop)=>(x,y,z)=>y>yTop?[0.93,0.97,1.0]:base
+      const snowTint=(base,yTop)=>(x,y)=>y>yTop?[0.93,0.97,1.0]:base
       return mergeParts([
         {geo:new T.CylinderGeometry(.14,.24,1.5,7),y:.75,color:[.42,.26,.14]},
-        {geo:new T.ConeGeometry(1.1,1.45,7),y:1.65,color:snowTint([.14,.35,.18],2.05)},
+        {geo:new T.ConeGeometry(1.12,1.45,7),y:1.65,color:snowTint([.14,.35,.18],2.05)},
         {geo:new T.ConeGeometry(.86,1.35,7),y:2.45,color:snowTint([.15,.37,.19],2.72)},
         {geo:new T.ConeGeometry(.60,1.25,7),y:3.22,color:snowTint([.17,.39,.21],3.32)}
       ])
     }
-    // Yosemite: taller reddish-brown Sequoia trunk + rich evergreen foliage.
     return mergeParts([
       {geo:new T.CylinderGeometry(.20,.35,2.5,8),y:1.25,color:[.52,.24,.15]},
       {geo:new T.ConeGeometry(1.08,1.55,8),y:2.55,color:[.13,.36,.17]},
@@ -167,7 +317,6 @@ function earthPropGeometry(propType,trackId){
     ])
   }
   if(propType==='cypress'){
-    // San Francisco Bay: dark trunk + layered windswept coastal cypress canopies.
     return mergeParts([
       {geo:new T.CylinderGeometry(.13,.24,2.0,7),y:1.0,rz:.07,color:[.34,.24,.16]},
       {geo:new T.CylinderGeometry(.08,.13,1.2,6),x:.30,y:1.85,rz:-.52,color:[.32,.22,.15]},
@@ -178,7 +327,6 @@ function earthPropGeometry(propType,trackId){
     ])
   }
   if(propType==='palm'){
-    // Giza Plateau: slender curved trunk + 6 radiating arched palm fronds.
     const parts=[
       {geo:new T.CylinderGeometry(.14,.21,1.15,7),y:.57,rz:.05,color:[.54,.39,.24]},
       {geo:new T.CylinderGeometry(.11,.14,1.10,7),x:-.04,y:1.64,rz:.08,color:[.58,.42,.26]},
@@ -192,7 +340,6 @@ function earthPropGeometry(propType,trackId){
     return mergeParts(parts)
   }
   if(propType==='sakura'){
-    // Mount Fuji Pass: dark trunk + branching upper limbs + clustered soft-pink blossom puffs.
     return mergeParts([
       {geo:new T.CylinderGeometry(.16,.28,1.6,7),y:.8,color:[.28,.20,.18]},
       {geo:new T.CylinderGeometry(.08,.13,1.2,6),x:.34,y:1.75,rz:-.48,color:[.30,.21,.19]},
@@ -205,83 +352,81 @@ function earthPropGeometry(propType,trackId){
       {geo:new T.IcosahedronGeometry(.62,1),x:.12,y:2.96,z:-.06,sx:1.10,sy:.64,sz:1.05,color:[1.0,.86,.92]}
     ])
   }
-  if(propType==='cactus'){
-    // Grand Canyon: fluted green Saguaro trunk + 2 curved side arms.
-    const trunk=new T.CylinderGeometry(.26,.32,2.7,12)
-    const p=trunk.attributes.position
-    for(let i=0;i<p.count;i++){
-      const x=p.getX(i),z=p.getZ(i),ang=Math.atan2(z,x),flute=1+.10*cos(ang*6)
-      p.setX(i,x*flute);p.setZ(i,z*flute)
-    }
-    trunk.computeVertexNormals()
-    const col=[.23,.48,.20],colArm=[.26,.52,.22]
-    return mergeParts([
-      {geo:trunk,y:1.35,color:col},
-      {geo:new T.SphereGeometry(.26,8,6),y:2.7,color:col},
-      {geo:new T.CylinderGeometry(.17,.19,.52,8),x:-.38,y:1.50,rz:PI/2,color:colArm},
-      {geo:new T.SphereGeometry(.18,8,6),x:-.60,y:1.50,color:colArm},
-      {geo:new T.CylinderGeometry(.16,.18,.86,8),x:-.60,y:1.93,color:colArm},
-      {geo:new T.SphereGeometry(.16,8,6),x:-.60,y:2.36,color:colArm},
-      {geo:new T.CylinderGeometry(.16,.18,.48,8),x:.36,y:1.18,rz:PI/2,color:colArm},
-      {geo:new T.SphereGeometry(.17,8,6),x:.56,y:1.18,color:colArm},
-      {geo:new T.CylinderGeometry(.15,.17,.78,8),x:.56,y:1.57,color:colArm},
-      {geo:new T.SphereGeometry(.15,8,6),x:.56,y:1.96,color:colArm}
-    ])
+  const trunk=new T.CylinderGeometry(.26,.32,2.7,12)
+  const p=trunk.attributes.position
+  for(let i=0;i<p.count;i++){
+    const x=p.getX(i),z=p.getZ(i),ang=Math.atan2(z,x),flute=1+.10*cos(ang*6)
+    p.setX(i,x*flute);p.setZ(i,z*flute)
   }
-  if(propType==='city_paris'){
-    // Paris: 5-7 story Haussmann block + limestone cornice + sloped blue-grey slate Mansard roof.
-    const mansard=new T.CylinderGeometry(.76,1.0,.68,4)
-    return mergeParts([
-      {geo:new T.BoxGeometry(3.2,2.6,2.8),y:1.3,uvRect:[0,0,1,.72],color:[1,1,1]},
-      {geo:new T.BoxGeometry(3.36,.15,2.96),y:2.66,uvRect:[.05,.24,.95,.28],color:[.92,.89,.82]},
-      {geo:mansard,y:3.06,ry:PI/4,sx:3.26/Math.SQRT2,sz:2.86/Math.SQRT2,uvRect:[0,.77,1,.99],color:[.96,.98,1]},
-      {geo:new T.BoxGeometry(2.42,.08,2.12),y:3.42,uvRect:[.1,.85,.9,.95],color:[.38,.44,.52]}
-    ],true)
-  }
-  if(propType==='city_neon'){
-    // Tokyo: sleek glass-and-neon tower with penthouse, vertical neon signage blade & crown.
-    return mergeParts([
-      {geo:new T.BoxGeometry(2.4,4.4,2.4),y:2.2,uvScale:[1,1.8],color:[1,1,1]},
-      {geo:new T.BoxGeometry(1.66,.95,1.66),y:4.87,uvScale:[.7,.45],color:[.96,.98,1]},
-      {geo:new T.BoxGeometry(.16,3.1,.54),x:1.25,y:2.35,uvRect:[.03,.08,.07,.92],color:[1,1,1]},
-      {geo:new T.BoxGeometry(1.76,.14,1.76),y:5.38,uvRect:[.03,.48,.07,.54],color:[1,1,1]},
-      {geo:new T.BoxGeometry(.10,.88,.10),y:5.86,uvRect:[.04,.5,.06,.53],color:[.88,.94,1]}
-    ],true)
-  }
-  // city_nyc: stepped Art-Deco / Manhattan skyscraper block.
+  trunk.computeVertexNormals()
+  const col=[.23,.48,.20],colArm=[.26,.52,.22]
   return mergeParts([
-    {geo:new T.BoxGeometry(2.7,1.1,2.7),y:.55,uvRect:[0,0,1,.18],color:[1,1,1]},
-    {geo:new T.BoxGeometry(2.3,2.6,2.3),y:2.4,uvRect:[0,.18,1,.96],color:[1,1,1]},
-    {geo:new T.BoxGeometry(1.72,1.4,1.72),y:4.4,uvRect:[0,.22,.85,.82],color:[.98,.98,1]},
-    {geo:new T.BoxGeometry(1.12,.85,1.12),y:5.52,uvRect:[0,.26,.65,.72],color:[.96,.97,1]},
-    {geo:new T.CylinderGeometry(.03,.09,1.15,6),y:6.50,uvRect:[.45,.45,.5,.5],color:[.88,.90,.95]}
-  ],true)
+    {geo:trunk,y:1.35,color:col},
+    {geo:new T.SphereGeometry(.26,8,6),y:2.7,color:col},
+    {geo:new T.CylinderGeometry(.17,.19,.52,8),x:-.38,y:1.50,rz:PI/2,color:colArm},
+    {geo:new T.SphereGeometry(.18,8,6),x:-.60,y:1.50,color:colArm},
+    {geo:new T.CylinderGeometry(.16,.18,.86,8),x:-.60,y:1.93,color:colArm},
+    {geo:new T.SphereGeometry(.16,8,6),x:-.60,y:2.36,color:colArm},
+    {geo:new T.CylinderGeometry(.16,.18,.48,8),x:.36,y:1.18,rz:PI/2,color:colArm},
+    {geo:new T.SphereGeometry(.17,8,6),x:.56,y:1.18,color:colArm},
+    {geo:new T.CylinderGeometry(.15,.17,.78,8),x:.56,y:1.57,color:colArm},
+    {geo:new T.SphereGeometry(.15,8,6),x:.56,y:1.96,color:colArm}
+  ])
 }
+
 export function stars(scene,renderer,planet=getPlanet('moon'),trackId=0){
   const v=earthVisualsFor(planet,trackId)
   const sky=new T.Group()
   if(v.skyDome){
-    const domeTex=texture(64,512,(ctx,w,h)=>{
+    const domeTex=texture(1024,512,(ctx,w,h)=>{
       const g=ctx.createLinearGradient(0,0,0,h)
       const [top,mid,horizon,low]=v.skyDome
-      g.addColorStop(0,top);g.addColorStop(.38,mid);g.addColorStop(.52,horizon);g.addColorStop(.72,low);g.addColorStop(1,low)
+      g.addColorStop(0,top);g.addColorStop(.36,mid);g.addColorStop(.52,horizon);g.addColorStop(.72,low);g.addColorStop(1,low)
       ctx.fillStyle=g;ctx.fillRect(0,0,w,h)
+      // Procedural layered atmospheric clouds tailored per planet/Earth location
+      const cs=v.cloudStyle||planet.id
+      if(cs!=='none'){
+        const cRng=rng(trackId*131+planet.name.length*19)
+        const cloudRGB=cs==='sunset_paris'?'rgba(255,198,162,':cs==='canyon'?'rgba(255,186,136,':cs==='twilight_nyc'?'rgba(186,152,174,':cs==='dawn_fuji'?'rgba(255,214,224,':cs==='night_tokyo'?'rgba(56,72,118,':cs==='venus'?'rgba(232,162,68,':cs==='mars'?'rgba(224,158,128,':'rgba(248,252,255,'
+        const count=cs==='venus'?75:cs==='desert'?20:cs==='mars'?22:cs==='night_tokyo'?32:54
+        for(let i=0;i<count;i++){
+          const cx=cRng()*w,cy=h*(0.30+cRng()*0.19)
+          const rx=cs==='venus'?110+cRng()*180:46+cRng()*125
+          const ry=cs==='venus'?14+cRng()*24:8+cRng()*22
+          const alpha=cs==='venus'?0.24:cs==='night_tokyo'?0.20:cs==='desert'?0.22:cs==='mars'?0.20:0.34+cRng()*0.24
+          const cg=ctx.createRadialGradient(cx,cy,rx*0.08,cx,cy,rx)
+          cg.addColorStop(0,cloudRGB+alpha+')')
+          cg.addColorStop(0.55,cloudRGB+(alpha*0.58)+')')
+          cg.addColorStop(1,cloudRGB+'0)')
+          ctx.save();ctx.translate(cx,cy);ctx.scale(1,ry/rx)
+          ctx.fillStyle=cg;ctx.beginPath();ctx.arc(0,0,rx,0,PI*2);ctx.fill()
+          ctx.restore()
+        }
+      }
     })
-    domeTex.wrapS=domeTex.wrapT=T.ClampToEdgeWrapping
-    const dome=new T.Mesh(new T.SphereGeometry(1850,32,20),new T.MeshBasicMaterial({map:domeTex,side:T.BackSide,depthWrite:false,fog:false}))
+    domeTex.wrapS=T.RepeatWrapping;domeTex.wrapT=T.ClampToEdgeWrapping
+    const dome=new T.Mesh(new T.SphereGeometry(1850,40,24),new T.MeshBasicMaterial({map:domeTex,side:T.BackSide,depthWrite:false,fog:false}))
     dome.name='skyDome';sky.add(dome)
   }
   if(v.stars!=='none'){
     const geo=new T.BufferGeometry(),positions=[],colors=[]
-    for(let i=0;i<5200;i++){
-      const a=rand()*PI*2,y=rand(),r=Math.sqrt(1-y*y),b=.03+rand()**6*.58
+    for(let i=0;i<5600;i++){
+      const a=rand()*PI*2,y=rand(),r=Math.sqrt(1-y*y),b=.03+rand()**6*.62
       const temp=rand()
       const cr=temp<.28?.82:temp>.76?1:.98,cg=temp<.28?.89:temp>.76?.91:.98,cb=temp<.28?1:temp>.76?.78:.97
       positions.push(1700*r*sin(a),1700*y,1700*r*cos(a));colors.push(b*cr,b*cg,b*cb)
     }
+    // Subtle diagonal Milky Way star-dust band for vacuum worlds (Moon & Mercury)
+    if(v.stars==='full'){
+      for(let i=0;i<1800;i++){
+        const a=rand()*PI*2,band=(rand()+rand()-1)*.24
+        const y=clamp(sin(a)*.38+band+.32,.02,.98),r=Math.sqrt(1-y*y),b=.06+rand()**3*.18
+        positions.push(1700*r*sin(a),1700*y,1700*r*cos(a));colors.push(b*.86,b*.92,b*1.0)
+      }
+    }
     geo.setAttribute('position',new T.Float32BufferAttribute(positions,3))
     geo.setAttribute('color',new T.Float32BufferAttribute(colors,3))
-    sky.add(new T.Points(geo,new T.PointsMaterial({vertexColors:true,size:1.3,sizeAttenuation:false,fog:false,transparent:true,opacity:v.stars==='faint'?.32:.92})))
+    sky.add(new T.Points(geo,new T.PointsMaterial({vertexColors:true,size:1.3,sizeAttenuation:false,fog:false,transparent:true,opacity:v.stars==='faint'?.32:.94})))
   }
   const halo=texture(256,256,c=>{
     const gradient=c.createRadialGradient(128,128,0,128,128,128)
@@ -291,8 +436,6 @@ export function stars(scene,renderer,planet=getPlanet('moon'),trackId=0){
   const sun=new T.Sprite(new T.SpriteMaterial({map:halo,depthWrite:false,fog:false,toneMapped:false,blending:T.AdditiveBlending}))
   sun.name='solarDisc';sun.scale.setScalar(v.sunScale||293);sky.add(sun)
   if(v.showEarth){
-    // Key out the dark rectangular background from the cropped Earth asset so it
-    // blends seamlessly into the vacuum starfield without a quad outline.
     const earthCanvas=document.createElement('canvas');earthCanvas.width=512;earthCanvas.height=512
     const earthTex=new T.CanvasTexture(earthCanvas);earthTex.colorSpace=T.SRGBColorSpace
     const earthImg=new Image()
@@ -328,7 +471,7 @@ export function stars(scene,renderer,planet=getPlanet('moon'),trackId=0){
     const g=ctx.createLinearGradient(0,0,0,h)
     for(const [s,c] of v.envStops)g.addColorStop(s,c)
     ctx.fillStyle=g;ctx.fillRect(0,0,w,h)
-    const solar=ctx.createRadialGradient(w*.22,h*.36,4,w*.22,h*.36,110)
+    const solar=ctx.createRadialGradient(w*.22,h*.36,4,w*.22,h*.36,115)
     solar.addColorStop(0,'#ffffff');solar.addColorStop(.22,'rgba(255,244,225,0.85)');solar.addColorStop(1,'rgba(255,240,210,0)')
     ctx.fillStyle=solar;ctx.fillRect(0,0,w,h)
     if(v.showEarth){
@@ -348,6 +491,7 @@ export function stars(scene,renderer,planet=getPlanet('moon'),trackId=0){
   }
   return sky
 }
+
 export function terrain(scene,t,planet=getPlanet('moon')){
   const isEarth=planet.id==='earth'
   const loc=isEarth?(earthLocations[t.id]||earthLocations[0]):null
@@ -374,7 +518,6 @@ export function terrain(scene,t,planet=getPlanet('moon')){
   }
   const relief=new Float32Array(pos.count)
   if(!isEarth){
-    // Overlapping bowl craters and ejecta rims, kept outside the road cut.
     for(let i=0;i<265;i++){
       const ix=floor(random()*n),iz=floor(random()*n),radius=2+random()**2*15
       const outer=Math.ceil(radius*1.6)
@@ -390,7 +533,7 @@ export function terrain(scene,t,planet=getPlanet('moon')){
     }
   }
   const isCity=isEarth&&loc.terrainMode==='city'
-  const waterLevel=minDeck-2.4
+  const waterLevel=minDeck-(loc?.terrainMode==='canyon'?8.2:2.4)
   const color=[]
   for(let i=0;i<pos.count;i++){
     const x=pos.getX(i),z=pos.getZ(i),d=distances[i],r=hypot(x-cx,z-cz)
@@ -417,7 +560,8 @@ export function terrain(scene,t,planet=getPlanet('moon')){
     const jitter=isCity?0:isEarth?random()*.55:random()*1.45
     let y=terrainHeight(decks[i],d,t.width,r,ridge,scale,jitter,relief[i])
     if(isEarth&&loc.waterColor!=null&&d>t.width+32&&r<620){
-      const basin=noise(x/145,z/145),thresh=loc.terrainMode==='fuji'?.06:-.01
+      const basin=noise(x/145,z/145)
+      const thresh=loc.terrainMode==='fuji'?.06:loc.terrainMode==='canyon'?-.08:loc.terrainMode==='yosemite'?-.05:-.01
       if(basin<thresh){
         const dip=clamp((thresh-basin)/.28,0,1)*clamp((d-t.width-32)/22,0,1)
         y=y*(1-dip)+(waterLevel-3.4)*dip
@@ -475,12 +619,27 @@ export function terrain(scene,t,planet=getPlanet('moon')){
       color.push(c*mare*tr+ejecta,c*mare*tg+ejecta,c*mare*tb+ejecta)
     }
   }
+  geo.computeVertexNormals()
+  // Slope-aware rock cliff shading on Earth natural terrains (steep cliffs expose rock even above grass/snowline)
+  if(isEarth&&!isCity&&loc.terrainMode!=='dunes'){
+    const nAttr=geo.attributes.normal
+    for(let i=0;i<pos.count;i++){
+      const steep=clamp((0.86-nAttr.getY(i))/0.30,0,1)
+      if(steep>0.02){
+        const rockR=loc.terrainMode==='canyon'?0.52:loc.terrainMode==='coastal'?0.44:0.42
+        const rockG=loc.terrainMode==='canyon'?0.24:loc.terrainMode==='coastal'?0.42:0.44
+        const rockB=loc.terrainMode==='canyon'?0.16:loc.terrainMode==='coastal'?0.38:0.47
+        const k=steep*0.72
+        color[3*i]=color[3*i]*(1-k)+rockR*k
+        color[3*i+1]=color[3*i+1]*(1-k)+rockG*k
+        color[3*i+2]=color[3*i+2]*(1-k)+rockB*k
+      }
+    }
+  }
   // Bake long-range occlusion from hills outside the moving shadow camera.
-  // This follows the key light direction and keeps distant ridges in relief.
   const slope=[29,22,25,17,15,13,12,11,10][t.id]/62
   for(let z=0;z<=n;z++)for(let x=0;x<=n;x++){
-    const i=z*(n+1)+x
-    const y=pos.getY(i)
+    const i=z*(n+1)+x,y=pos.getY(i)
     let shadow=0
     for(let k=1;k<=68&&x+k<=n;k++){
       const row=z+Math.round(k*32/62)
@@ -489,17 +648,37 @@ export function terrain(scene,t,planet=getPlanet('moon')){
       if(rise>0)shadow=max(shadow,min(.69,rise/(1+k*.18)))
       if(shadow>=.69)break
     }
-    for(let j=0;j<3;j++)color[3*i+j]*=1-(isEarth?shadow*.62:shadow)
+    for(let j=0;j<3;j++)color[3*i+j]*=1-(isEarth?shadow*.58:shadow)
   }
-  geo.setAttribute('color',new T.Float32BufferAttribute(color,3));geo.computeVertexNormals()
-  const regolith=isCity?cityGroundTexture(loc.propType):isEarth?earthGroundTexture():lunarMap(lunarDiffuse),normals=lunarMap(lunarNormals)
-  const surface=mesh(scene,geo,new T.MeshStandardMaterial({map:regolith,normalMap:normals,
-    normalScale:new T.Vector2(isCity?.14:isEarth?.85:1.35,isCity?.14:isEarth?.85:1.35),vertexColors:true,roughness:isCity?.88:.96}))
+  geo.setAttribute('color',new T.Float32BufferAttribute(color,3))
+  let regolith,normals
+  if(isCity){
+    regolith=cityGroundTexture(loc.propType)
+    normals=cityGroundNormalTexture(loc.propType)
+  }else if(isEarth){
+    const bt=earthBiomeTextures(loc.terrainMode)
+    regolith=bt.map;normals=bt.normalMap
+  }else{
+    regolith=lunarMap(lunarDiffuse);normals=lunarMap(lunarNormals)
+  }
+  const surface=mesh(scene,geo,new T.MeshStandardMaterial({
+    map:regolith,normalMap:normals,
+    normalScale:new T.Vector2(isCity?.32:isEarth?.92:1.35,isCity?.32:isEarth?.92:1.35),
+    vertexColors:true,roughness:isCity?.88:.95
+  }))
   surface.castShadow=false
+
+  let waterMap=null
   if(isEarth&&loc.waterColor!=null){
-    const water=mesh(scene,new T.PlaneGeometry(n*spacing,n*spacing),new T.MeshStandardMaterial({color:loc.waterColor,roughness:.18,metalness:.36}),cx,waterLevel,cz)
+    waterMap=waterNormalTexture()
+    waterMap.repeat.set(42,42)
+    const water=mesh(scene,new T.PlaneGeometry(n*spacing,n*spacing),new T.MeshStandardMaterial({
+      color:loc.waterColor,normalMap:waterMap,normalScale:new T.Vector2(.58,.58),
+      roughness:.24,metalness:.18,envMapIntensity:1.15
+    }),cx,waterLevel,cz)
     water.rotation.x=-PI/2;water.castShadow=false
   }
+
   const rocks=new T.IcosahedronGeometry(1,1)
   const attr=rocks.attributes.position
   for(let i=0;i<attr.count;i++){
@@ -518,8 +697,6 @@ export function terrain(scene,t,planet=getPlanet('moon')){
     v.setXYZ(i,x*q,y*q,z*q)
   }
   boulder.computeVertexNormals()
-  // Interpolate the same two triangles as the terrain mesh. Nearby ridges
-  // can be substantially higher or lower than the road at the same station.
   function sample(x,z,values){
     const u=clamp((x-cx)/spacing+n/2,0,n-.001),v=clamp((z-cz)/spacing+n/2,0,n-.001)
     const i=floor(u)+floor(v)*(n+1),a=u-floor(u),b=v-floor(v)
@@ -531,51 +708,32 @@ export function terrain(scene,t,planet=getPlanet('moon')){
   const clearance=(x,z)=>sample(x,z,distances)-t.width
   if(isCity){
     buildCityDistricts(scene,t,loc,{ground,clearance,waterLevel})
-    return {stone,rocks:boulder,ground,clearance}
+    return {stone,rocks:boulder,ground,clearance,waterMap}
+  }
+  if(isEarth&&t.id===0){
+    buildSanFranciscoDistrict(scene,t,loc,{ground,clearance,waterLevel})
   }
   let propGeo=rocks,propMat=stone
   if(isEarth){
     propGeo=earthPropGeometry(loc.propType,t.id)
-    if(loc.propType.startsWith('city_')){
-      const facadeTex=cityBuildingTexture(loc.propType)
-      if(loc.propType==='city_neon'){
-        propMat=new T.MeshStandardMaterial({color:0xffffff,map:facadeTex,emissiveMap:facadeTex,emissive:0xffffff,emissiveIntensity:.92,vertexColors:true,roughness:.36,metalness:.42})
-      }else if(loc.propType==='city_nyc'){
-        propMat=new T.MeshStandardMaterial({color:0xffffff,map:facadeTex,emissiveMap:facadeTex,emissive:0xffffff,emissiveIntensity:.46,vertexColors:true,roughness:.48,metalness:.32})
-      }else{
-        propMat=new T.MeshStandardMaterial({color:0xffffff,map:facadeTex,vertexColors:true,roughness:.72,metalness:.08})
-      }
-    }else{
-      propMat=new T.MeshStandardMaterial({color:0xffffff,vertexColors:true,roughness:.88,metalness:.04})
-    }
+    propMat=new T.MeshStandardMaterial({color:0xffffff,vertexColors:true,roughness:.88,metalness:.04})
   }
   const cluster=new T.InstancedMesh(propGeo,propMat,5200)
   const o=new T.Object3D()
   for(let i=0;i<cluster.count;i++){
     const d=random()**2*54+(isEarth?3.5:1.5),s=random()*t.length,p=t.at(s,(random()>.5?-1:1)*(t.width+d))
-    // Exclude decorative boulders/props near the opposite leg of a hairpin.
     const clear=clearance(p.x,p.z)
     const size=max(0,min((clear-(isEarth?2.4:.7))*.6,.16+random()**5*(min(t.id,3)*1.72+4)))
     const baseH=size?min(ground(p.x,p.z),ground(p.x+size*.6,p.z),ground(p.x-size*.6,p.z),ground(p.x,p.z+size*.6),ground(p.x,p.z-size*.6)):0
     if(isEarth){
       const gy=ground(p.x,p.z)
-      const isCity=loc.propType.startsWith('city_')
-      const valid=size>.35&&clear>(isCity?5.8:3.0)&&(loc.waterColor==null||gy>waterLevel+.3)
+      const valid=size>.35&&clear>3.0&&(loc.waterColor==null||gy>waterLevel+.3)
       o.position.set(p.x,valid?gy-.15:-200,p.z)
       o.rotation.set(0,random()*PI*2,0)
-      if(valid){
-        if(loc.propType==='city_paris')o.scale.set(1.3+random()*.9,1.4+random()*1.0,1.3+random()*.8)
-        else if(loc.propType==='city_neon')o.scale.set(.95+random()*1.25,1.3+random()**1.8*5.8,.95+random()*1.25)
-        else if(loc.propType==='city_nyc')o.scale.set(1.0+random()*1.15,1.5+random()**1.65*6.4,1.0+random()*1.15)
-        else o.scale.set(.65+size*.55,.82+size*.85,.65+size*.55)
-      }else o.scale.setScalar(.01)
+      if(valid)o.scale.set(.65+size*.55,.82+size*.85,.65+size*.55)
+      else o.scale.setScalar(.01)
       o.updateMatrix();cluster.setMatrixAt(i,o.matrix)
-      const col=new T.Color()
-      if(loc.propType==='city_neon')col.setRGB(.84+random()*.22,.86+random()*.20,.92+random()*.18)
-      else if(loc.propType==='city_paris')col.setRGB(.92+random()*.12,.89+random()*.12,.82+random()*.14)
-      else if(loc.propType==='city_nyc')col.setRGB(.82+random()*.22,.82+random()*.22,.85+random()*.20)
-      else col.setRGB(.84+random()*.24,.84+random()*.24,.80+random()*.24)
-      cluster.setColorAt(i,col)
+      cluster.setColorAt(i,new T.Color().setRGB(.84+random()*.24,.84+random()*.24,.80+random()*.24))
     }else{
       const ry=size?min(ground(p.x,p.z)-size*.22,baseH+size*.15):-200
       o.position.set(p.x,ry,p.z);o.rotation.set(random(),random()*6,random())
@@ -584,8 +742,26 @@ export function terrain(scene,t,planet=getPlanet('moon')){
     }
   }
   cluster.castShadow=true;cluster.receiveShadow=true;scene.add(cluster)
-  return {stone,rocks:boulder,ground,clearance}
+
+  // Secondary natural rock scatter on Earth biomes so mountains/canyons/coasts look grounded
+  if(isEarth){
+    const earthRocks=new T.InstancedMesh(rocks,new T.MeshStandardMaterial({color:pv.stoneColor||0x8a8f96,roughness:.92,metalness:.04}),620)
+    for(let i=0;i<620;i++){
+      const d=4+random()**1.5*44,s=random()*t.length,p=t.at(s,(random()>.5?-1:1)*(t.width+d))
+      const clear=clearance(p.x,p.z),gy=ground(p.x,p.z)
+      const ok=clear>3.2&&(loc.waterColor==null||gy>waterLevel+.2)
+      const sz=.35+random()**2*1.65
+      o.position.set(p.x,ok?gy-sz*.22:-200,p.z)
+      o.rotation.set(random()*3,random()*6,random()*3)
+      o.scale.set(sz*1.3,sz*.72,sz)
+      o.updateMatrix();earthRocks.setMatrixAt(i,o.matrix)
+      earthRocks.setColorAt(i,new T.Color().setScalar(.72+random()*.4))
+    }
+    earthRocks.castShadow=true;earthRocks.receiveShadow=true;scene.add(earthRocks)
+  }
+  return {stone,rocks:boulder,ground,clearance,waterMap}
 }
+
 function ribbon(scene,t,from,to,left,right,m,y=0,repeats=1){
   const pts=[],uv=[],indices=[],count=Math.ceil((to-from)/1.8)
   for(let i=0;i<=count;i++){
@@ -603,40 +779,102 @@ function ribbon(scene,t,from,to,left,right,m,y=0,repeats=1){
   const obj=mesh(scene,g,m);obj.castShadow=false
   return obj
 }
+
 export function road(scene,t,rock,planet=getPlanet('moon')){
   const isEarth=planet.id==='earth',loc=isEarth?(earthLocations[t.id]||earthLocations[0]):null
   const pv=earthVisualsFor(planet,t.id)
   const fixed=new T.Group();scene.add(fixed)
   const black=metal(0x22252a),silver=metal(0xaeb2b7),bright=new T.MeshBasicMaterial({color:0xff541a})
   const megaCol=new T.MeshBasicMaterial({color:0x38d9ff})
-  const white=new T.MeshBasicMaterial({color:0xf4efe3}),asphalt=isEarth?earthAsphaltTexture(loc.laneStyle):dust(false),roadRough=dust(true)
-  roadRough.colorSpace=T.NoColorSpace
-  const roadMat=new T.MeshStandardMaterial({color:isEarth?0xffffff:(pv.roadColor||0xffffff),map:asphalt,roughnessMap:roadRough,normalMap:lunarMap(lunarNormals,4),normalScale:new T.Vector2(isEarth?.24:.55,isEarth?.24:.55),roughness:isEarth?.86:.96})
+  const white=new T.MeshBasicMaterial({color:0xf4efe3})
+  const amberRef=new T.MeshBasicMaterial({color:0xf2a93b})
+
+  let roadMat
+  if(isEarth){
+    const er=earthRoadTextures(loc.roadStyle)
+    roadMat=new T.MeshStandardMaterial({
+      color:0xffffff,map:er.map,roughnessMap:er.roughnessMap,normalMap:er.normalMap,
+      normalScale:new T.Vector2(loc.roadStyle==='paris_cobble'?.85:.36,loc.roadStyle==='paris_cobble'?.85:.36),
+      roughness:loc.roadStyle==='shuto'?.90:.96,metalness:0.0
+    })
+  }else{
+    const asphalt=dust(false),roadRough=dust(true)
+    roadMat=new T.MeshStandardMaterial({
+      color:pv.roadColor||0xffffff,map:asphalt,roughnessMap:roadRough,
+      normalMap:lunarMap(lunarNormals,4),normalScale:new T.Vector2(.55,.55),roughness:.96
+    })
+  }
   ribbon(scene,t,0,t.length,-t.width,t.width,roadMat,0,Math.round(t.length/24))
   const place=(g,s,lane,y,m,w,h,l)=>{
     const p=t.at(s,lane),obj=box(g,m,w,h,l,p.x,y+t.height(s),p.z)
     obj.rotation.set(Math.atan(t.grade(s)),-p.yaw,0,'YXZ')
     return obj
   }
+
+  const rs=isEarth?loc.railStyle:'space'
   const edge=texture(128,512,(ctx,w,h)=>{
-    ctx.fillStyle='#434347';ctx.fillRect(0,0,w,h);ctx.fillStyle='#df4919';ctx.fillRect(0,0,w,h/2)
-    ctx.fillStyle='#e4ddd2';ctx.fillRect(0,0,14,h);ctx.fillRect(w-14,0,14,h)
+    if(rs==='paris_iron'){
+      ctx.fillStyle='#6c6964';ctx.fillRect(0,0,w,h);ctx.fillStyle='#52504c';ctx.fillRect(0,0,w,h/2)
+      ctx.fillStyle='#8c877e';ctx.fillRect(0,0,12,h);ctx.fillRect(w-12,0,12,h)
+    }else if(rs==='yosemite_stone'){
+      ctx.fillStyle='#83878c';ctx.fillRect(0,0,w,h);ctx.fillStyle='#686c72';ctx.fillRect(0,0,w,h/2)
+    }else if(rs==='giza_sandstone'){
+      ctx.fillStyle='#b89a6a';ctx.fillRect(0,0,w,h);ctx.fillStyle='#9c7f52';ctx.fillRect(0,0,w,h/2)
+    }else if(rs==='nps_timber'){
+      ctx.fillStyle='#8a5838';ctx.fillRect(0,0,w,h);ctx.fillStyle='#6c4228';ctx.fillRect(0,0,w,h/2)
+    }else if(isEarth){
+      ctx.fillStyle='#787c82';ctx.fillRect(0,0,w,h);ctx.fillStyle='#62666c';ctx.fillRect(0,0,w,h/2)
+      ctx.fillStyle='#b5b8bc';ctx.fillRect(0,0,10,h);ctx.fillRect(w-10,0,10,h)
+    }else{
+      ctx.fillStyle='#434347';ctx.fillRect(0,0,w,h);ctx.fillStyle='#df4919';ctx.fillRect(0,0,w,h/2)
+      ctx.fillStyle='#e4ddd2';ctx.fillRect(0,0,14,h);ctx.fillRect(w-14,0,14,h)
+    }
   })
+
   const railTex=texture(256,128,(c,w,h)=>{
-    c.fillStyle='#24272d';c.fillRect(0,0,w,h)
-    c.fillStyle='#a6acb3';c.fillRect(0,0,w,h*.33)
-    c.fillStyle='#16181c';c.fillRect(0,h*.33,w,4)
-    c.fillStyle='#ff541a';c.fillRect(0,h*.68,w,h*.12)
+    if(rs==='tokyo_shuto'){
+      c.fillStyle='#8a8f96';c.fillRect(0,0,w,h)
+      c.fillStyle='#686d75';c.fillRect(0,0,w,h*.18)
+      for(let y=h*.28;y<h*.9;y+=16){c.fillStyle='#70757e';c.fillRect(0,y,w,4)}
+      c.fillStyle='#e6b23c';c.fillRect(0,h*.65,w,h*.08)
+    }else if(rs==='paris_iron'){
+      c.fillStyle='#1d2420';c.fillRect(0,0,w,h)
+      c.fillStyle='#3a453f';c.fillRect(0,0,w,h*.28)
+      c.fillStyle='#b89448';c.fillRect(0,h*.30,w,h*.10)
+    }else if(rs==='yosemite_stone'){
+      c.fillStyle='#7f8388';c.fillRect(0,0,w,h)
+      for(let y=0;y<h;y+=32)for(let x=(y/32%2)*32;x<w;x+=64){
+        c.fillStyle=`rgb(${120+floor(rand()*36)},${122+floor(rand()*32)},${126+floor(rand()*30)})`
+        c.fillRect(x+2,y+2,60,28)
+      }
+    }else if(rs==='giza_sandstone'){
+      c.fillStyle='#c4a26a';c.fillRect(0,0,w,h)
+      c.fillStyle='#a88754';c.fillRect(0,h*.5,w,4)
+    }else if(rs==='nps_timber'){
+      c.fillStyle='#6b4730';c.fillRect(0,0,w,h)
+      c.fillStyle='#4f3220';c.fillRect(0,h*.33,w,6);c.fillRect(0,h*.68,w,6)
+    }else if(rs==='fuji_guardrail'){
+      c.fillStyle='#e6eaee';c.fillRect(0,0,w,h)
+      c.fillStyle='#c2c8ce';c.fillRect(0,h*.38,w,h*.24)
+    }else if(isEarth){
+      c.fillStyle='#8c929a';c.fillRect(0,0,w,h)
+      c.fillStyle='#b5bcc4';c.fillRect(0,0,w,h*.32)
+      c.fillStyle='#666c75';c.fillRect(0,h*.32,w,6)
+    }else{
+      c.fillStyle='#24272d';c.fillRect(0,0,w,h)
+      c.fillStyle='#a6acb3';c.fillRect(0,0,w,h*.33)
+      c.fillStyle='#16181c';c.fillRect(0,h*.33,w,4)
+      c.fillStyle='#ff541a';c.fillRect(0,h*.68,w,h*.12)
+    }
   })
-  const railMat=new T.MeshStandardMaterial({map:railTex,metalness:.28,roughness:.62})
+  const railMat=new T.MeshStandardMaterial({map:railTex,metalness:rs==='yosemite_stone'||rs==='giza_sandstone'||rs==='nps_timber'?.06:.34,roughness:rs==='yosemite_stone'||rs==='giza_sandstone'?.92:.58})
+  const railH=rs==='tokyo_shuto'?0.68:rs==='yosemite_stone'?0.62:0.46
   for(const k of [-1,1]){
     const off=k*(t.width-.4)
     ribbon(scene,t,0,t.length,off-.36,off+.36,new T.MeshStandardMaterial({map:edge}),.017,Math.round(t.length/9))
     const lane=k*(t.width+.05)
-    // Continuous curved Armco guardrail profile (inner wall, top cap, outer wall)
-    // sampled smoothly so tight corners never leave protruding straight segments.
     const rPts=[],rUv=[],rIdx=[],steps=Math.ceil(t.length/1.8)
-    const prof=[[-.16,.02],[-.16,.46],[.16,.46],[.16,.02]]
+    const prof=[[-.16,.02],[-.16,railH],[.16,railH],[.16,.02]]
     for(let i=0;i<=steps;i++){
       const f=i/steps,s=f*t.length,y0=t.height(s)
       for(let j=0;j<4;j++){
@@ -655,23 +893,39 @@ export function road(scene,t,rock,planet=getPlanet('moon')){
     rGeo.setIndex(rIdx);rGeo.computeVertexNormals()
     railMat.side=T.DoubleSide
     mesh(scene,rGeo,railMat).castShadow=true
+
     for(let s=0;s<t.length;s+=10){
-      place(fixed,s,lane,.44,black,.21,1.14,.22)
-      place(fixed,s,lane,.93,bright,.239,.34,.24)
-      place(fixed,s,lane,.72,white,.236,.061,.238)
+      if(rs==='swiss_pass'){
+        place(fixed,s,lane,.48,white,.18,1.08,.18)
+        place(fixed,s,lane,.82,black,.20,.26,.20)
+        place(fixed,s,lane,.98,bright,.21,.10,.21)
+      }else if(rs==='paris_iron'){
+        place(fixed,s,lane,.42,metal(0x1f2822,.45,.45),.18,.95,.18)
+        place(fixed,s,lane,.92,metal(0xb89448,.65,.32),.20,.09,.20)
+      }else if(rs==='tokyo_shuto'||rs==='nyc_fdr'||rs==='fuji_guardrail'||rs==='sf_coastal'||rs==='giza_sandstone'){
+        place(fixed,s,lane,.48,rs==='fuji_guardrail'?white:silver,.18,.96,.18)
+        place(fixed,s,lane,.88,k<0?amberRef:white,.22,.16,.22)
+      }else if(rs==='nps_timber'||rs==='yosemite_stone'){
+        place(fixed,s,lane,.44,rs==='nps_timber'?metal(0x633e24,.06,.9):metal(0x7c8086,.06,.9),.26,.92,.26)
+      }else{
+        place(fixed,s,lane,.44,black,.21,1.14,.22)
+        place(fixed,s,lane,.93,bright,.239,.34,.24)
+        place(fixed,s,lane,.72,white,.236,.061,.238)
+      }
     }
   }
+
   const arrows=texture(512,1024,(c,w,h)=>{
     c.fillStyle='#383c41';c.fillRect(0,0,w,h)
     for(let i=0;i<h;i+=20){c.fillStyle='#1b1c1e';c.fillRect(0,i,w,3)}
     for(let i=0;i<3;i++){
       c.beginPath();c.moveTo(53,288+i*288);c.lineTo(256,130+i*288);c.lineTo(459,288+i*288)
-      c.lineWidth=46;c.strokeStyle='#ff6019';c.stroke()
+      c.lineWidth=46;c.strokeStyle=isEarth?'#f0b429':'#ff6019';c.stroke()
     }
     c.fillStyle='#f9eee4';c.fillRect(5,0,10,h);c.fillRect(w-15,0,10,h)
   })
   for(const r of t.ramps){
-    const rise=rampRise(r,planet.gravity),mega=r.rise>=1.1,trim=mega?megaCol:bright
+    const rise=rampRise(r,planet.gravity),mega=r.rise>=1.1,trim=mega?megaCol:(isEarth?amberRef:bright)
     const h=f=>.028+rise*f
     ribbon(scene,t,r.s,r.s+r.len,r.lane-r.w/2,r.lane+r.w/2,new T.MeshStandardMaterial({map:arrows,side:T.DoubleSide}),h)
     for(const sign of [-1,1]){
@@ -684,25 +938,28 @@ export function road(scene,t,rock,planet=getPlanet('moon')){
     }
     place(fixed,r.s+r.len,r.lane,rise/2,black,r.w,rise,.08)
   }
+
   const moving=[]
   for(const h of t.hazards){
     const p=t.at(h.s,h.lane)
     if(h.type==='rock'){
       const b=mesh(scene,rock.rocks,rock.stone,p.x,t.height(h.s)+.32,p.z)
       b.scale.set(2.3,2.19,2.2);b.rotation.y=h.s
-      for(const k of [-1,1])place(fixed,h.s-1,h.lane+k*2,.6,bright,.17,1.2,.17)
+      for(const k of [-1,1])place(fixed,h.s-1,h.lane+k*2,.6,isEarth?amberRef:bright,.17,1.2,.17)
     }else{
       const g=new T.Group()
       box(g,black,4.6,1.55,1.28,0,.76,0,.12)
-      for(let j=-3;j<=3;j++)box(g,bright,.31,1.19,1.31,j*.59,.79,0).rotation.z=-.38
+      for(let j=-3;j<=3;j++)box(g,isEarth?amberRef:bright,.31,1.19,1.31,j*.59,.79,0).rotation.z=-.38
       box(g,silver,4.6,.095,1.34,0,1.48,0)
       for(const k of [-1,1])box(g,white,.19,.28,.22,k*1.98,1.69,0)
       batch(g);g.position.set(p.x,t.height(h.s),p.z);g.rotation.set(Math.atan(t.grade(h.s)),-p.yaw,0,'YXZ');scene.add(g)
       if(h.type==='slider')moving.push({g,h})
     }
   }
+
   const chevron=texture(128,128,c=>{
-    c.fillStyle='#171719';c.fillRect(0,0,128,128);c.fillStyle='#ff5b20'
+    c.fillStyle='#171719';c.fillRect(0,0,128,128)
+    c.fillStyle=isEarth?(loc.roadStyle==='swiss_pass'||loc.roadStyle==='paris_cobble'?'#f2f4f7':'#f0b429'):'#ff5b20'
     c.beginPath();c.moveTo(10,9);c.lineTo(63,9);c.lineTo(118,64);c.lineTo(63,119);c.lineTo(10,119);c.lineTo(65,64);c.fill()
   })
   const signMat=new T.MeshBasicMaterial({map:chevron,side:T.DoubleSide})
@@ -716,26 +973,32 @@ export function road(scene,t,rock,planet=getPlanet('moon')){
     if(side===1)sign.rotation.z=PI
     place(fixed,s,lane,.84,silver,.15,2,.15)
   }
+
   for(let j=0;j<t.gates;j++){
     const s=j?j*t.length/t.gates:-15
+    const gTrim=isEarth?(loc.roadStyle==='paris_cobble'?metal(0xb89448,.6,.35):loc.roadStyle==='shuto'?metal(0x0c5e3a,.2,.55):amberRef):bright
     for(const k of [-1,1]){
       const lane=k*(t.width-.07)
       place(fixed,s,lane,3,black,.66,6,.67)
-      place(fixed,s,lane,3.14,bright,.72,5.43,.72)
+      place(fixed,s,lane,3.14,gTrim,.72,5.43,.72)
       place(fixed,s,lane,5.94,white,.74,.35,.76)
       place(fixed,s,lane-k*1.08,6.24,black,2.85,.65,.72)
-      place(fixed,s,lane-k*1.08,6,bright,2.83,.135,.743)
+      place(fixed,s,lane-k*1.08,6,gTrim,2.83,.135,.743)
     }
   }
+
   const grid=texture(128,128,c=>{
     c.fillStyle='#191919';c.fillRect(0,0,128,128);c.fillStyle='#e0e0df';c.fillRect(0,0,64,64);c.fillRect(64,64,64,64)
   })
   grid.repeat.set(t.width,1)
   ribbon(scene,t,-15,-13.1,-t.width,t.width,new T.MeshStandardMaterial({map:grid}),.021)
+
+  const bannerText=isEarth?planetTrackName('earth',t.id).toUpperCase()+'  /  FINISH':'S E L E N E    /    F I N I S H'
+  const bannerAccent=isEarth?(loc.roadStyle==='shuto'?'#0c5e3a':loc.roadStyle==='paris_cobble'?'#8a6d36':'#1f4d78'):'#ff551f'
   const banner=texture(2048,128,(c,w,h)=>{
-    c.fillStyle='#17191b';c.fillRect(0,0,w,h)
-    c.fillStyle='#ff551f';c.fillRect(0,0,350,h);c.fillRect(w-350,0,350,h)
-    c.textAlign='center';c.fillStyle='white';c.font='italic 900 85px Arial';c.fillText('S E L E N E    /    F I N I S H',1024,97)
+    c.fillStyle='#15181c';c.fillRect(0,0,w,h)
+    c.fillStyle=bannerAccent;c.fillRect(0,0,280,h);c.fillRect(w-280,0,280,h)
+    c.textAlign='center';c.fillStyle='white';c.font='italic 900 72px Arial';c.fillText(bannerText,1024,90)
   })
   const end=t.at(-15)
   mesh(scene,new T.PlaneGeometry(t.width*2,1.46),new T.MeshBasicMaterial({map:banner,side:T.DoubleSide}),end.x,6.6,end.z).rotation.y=-end.yaw

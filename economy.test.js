@@ -11,7 +11,10 @@ import {
   awardRacePayout,
   purchaseCosmetic,
   equipCosmetic,
-  resolvedCosmetics
+  resolvedCosmetics,
+  setCustomColor,
+  clearCustomColors,
+  normalizeHex
 } from './src/economy.js'
 import { circuits, newRace, tick } from './src/race.js'
 
@@ -156,4 +159,50 @@ test('expanded catalog includes 8 cars, 14 paints, 12 decals, 13 tires, 12 boost
   assert.equal(resolvedCosmetics(state).boost.id, 'rainbow')
   assert.equal(equipCosmetic(state, 'boost', 'ion').ok, true)
   assert.equal(resolvedCosmetics(state).boost.id, 'ion')
+})
+
+test('custom primary and secondary colors sanitize, apply to resolvedCosmetics, preserve finish, yield to previews, and reset on preset equip', () => {
+  assert.equal(normalizeHex('#12ABef'), '#12abef')
+  assert.equal(normalizeHex('#fff'), null)
+  assert.equal(normalizeHex('blue'), null)
+
+  const state = normalizeProgress({
+    money: 20,
+    customColors: { primary: '#ABCDEF', secondary: 'invalid' }
+  })
+  assert.deepEqual(state.customColors, { primary: '#abcdef', secondary: null })
+
+  const baseBody = cosmetics.body.find(b => b.id === 'pearl')
+  assert.equal(resolvedCosmetics(state).body.color, '#abcdef')
+  assert.equal(resolvedCosmetics(state).body.metalness, baseBody.metalness)
+  assert.equal(resolvedCosmetics(state).body.clearcoat, baseBody.clearcoat)
+
+  // Secondary color updates both body.accent and decal.color
+  assert.equal(setCustomColor(state, 'secondary', '#FFDD00').ok, true)
+  assert.equal(setCustomColor(state, 'primary', 'bad').ok, false)
+  assert.equal(setCustomColor(state, 'badslot', '#112233').ok, false)
+
+  const customLook = resolvedCosmetics(state)
+  assert.equal(customLook.body.color, '#abcdef')
+  assert.equal(customLook.body.accent, '#ffdd00')
+  assert.equal(customLook.decal.color, '#ffdd00')
+
+  // Previewing a locked body preset must NOT be masked by customColors
+  const previewLook = resolvedCosmetics(state, { body: 'rosso' })
+  assert.equal(previewLook.body.id, 'rosso')
+  assert.equal(previewLook.body.color, '#d40000')
+
+  // Equipping a body preset clears customColors
+  assert.equal(purchaseCosmetic(state, 'body', 'fire').ok, true)
+  assert.equal(setCustomColor(state, 'primary', '#008080').ok, true)
+  assert.equal(resolvedCosmetics(state).body.color, '#008080')
+  assert.equal(equipCosmetic(state, 'body', 'pearl').ok, true)
+  assert.deepEqual(state.customColors, { primary: null, secondary: null })
+  assert.equal(resolvedCosmetics(state).body.color, baseBody.color)
+
+  // clearCustomColors clears both slots explicitly
+  setCustomColor(state, 'primary', '#111111')
+  setCustomColor(state, 'secondary', '#222222')
+  clearCustomColors(state)
+  assert.deepEqual(state.customColors, { primary: null, secondary: null })
 })

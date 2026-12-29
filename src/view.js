@@ -13,8 +13,49 @@ import {earthVisualsFor,earthOutposts} from './earthThemes.js'
 
 const {sin,cos,min,PI}=Math
 const sunY=[29,22,25,17,15,13,12,11,10]
-function outposts(scene,t,{ground,clearance}){
-  const base=new T.Group(),foil=metal(0xb3a694,.7),shell=metal(0xd2d5d7),black=metal(0x212735),blue=metal(0x203552)
+function spaceHardwareTextures(){
+  const makeTex=(w,h,paint,srgb=true)=>{
+    const c=document.createElement('canvas');c.width=w;c.height=h
+    paint(c.getContext('2d'),w,h)
+    const tex=new T.CanvasTexture(c)
+    tex.wrapS=tex.wrapT=T.RepeatWrapping
+    tex.colorSpace=srgb?T.SRGBColorSpace:T.NoColorSpace
+    return tex
+  }
+  const solarMap=makeTex(256,256,(ctx,w,h)=>{
+    ctx.fillStyle='#102647';ctx.fillRect(0,0,w,h)
+    for(let y=0;y<h;y+=32)for(let x=0;x<w;x+=64){
+      ctx.fillStyle=(x/64+y/32)%2?'#16335e':'#132b50'
+      ctx.fillRect(x+2,y+2,60,28)
+      ctx.strokeStyle='#9ab4d4';ctx.lineWidth=1
+      ctx.strokeRect(x+2,y+2,60,28)
+    }
+  },true)
+  const hullMap=makeTex(256,256,(ctx,w,h)=>{
+    ctx.fillStyle='#d2d5d7';ctx.fillRect(0,0,w,h)
+    ctx.strokeStyle='#9ea4ab';ctx.lineWidth=3
+    for(let y=0;y<h;y+=64){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke()}
+    for(let x=0;x<w;x+=64){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,h);ctx.stroke()}
+    ctx.fillStyle='#8c9299'
+    for(let y=8;y<h;y+=64)for(let x=8;x<w;x+=64){ctx.fillRect(x,y,3,3);ctx.fillRect(x+46,y,3,3)}
+  },true)
+  const foilMap=makeTex(256,256,(ctx,w,h)=>{
+    ctx.fillStyle='#b89444';ctx.fillRect(0,0,w,h)
+    for(let i=0;i<180;i++){
+      const x=(i*73)%w,y=(i*137)%h
+      ctx.fillStyle=i%2?'rgba(245,212,118,0.28)':'rgba(110,78,24,0.28)'
+      ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+24,y+10);ctx.lineTo(x+8,y+26);ctx.closePath();ctx.fill()
+    }
+  },true)
+  return {solarMap,hullMap,foilMap}
+}
+function outposts(scene,t,{ground,clearance},planet=getPlanet('moon')){
+  const hw=spaceHardwareTextures()
+  const base=new T.Group(),horizon=new T.Group()
+  const foil=new T.MeshStandardMaterial({color:0xffffff,map:hw.foilMap,metalness:.82,roughness:.32})
+  const shell=new T.MeshStandardMaterial({color:0xffffff,map:hw.hullMap,metalness:.36,roughness:.44})
+  const black=metal(0x212735,.48,.42)
+  const blue=new T.MeshStandardMaterial({color:0xffffff,map:hw.solarMap,metalness:.55,roughness:.24})
   const beacon=new T.MeshBasicMaterial({color:[0xff4b19,0xffb13b,0x96e3ff,0xff4778,0x28f5b8,0xffe04a,0xb37dff,0xff8b3d,0x38f2ff][t.id]})
   const span=(m,x,y,z,dx,dy,dz,w)=>{
     const strut=box(base,m,w,Math.hypot(dx,dy,dz),w,x+dx/2,y+dy/2,z+dz/2)
@@ -67,6 +108,7 @@ function outposts(scene,t,{ground,clearance}){
       for(let k=-1;k<=1;k++){
         const dish=mesh(base,new T.SphereGeometry(5,28,8,0,PI*2,0,1.13),shell,x+k*10,7,z)
         dish.scale.y=.37;dish.rotation.x=PI*.7;dish.rotation.z=-.3;shell.side=T.DoubleSide
+        mesh(base,new T.CylinderGeometry(1.65,1.9,.9,14),black,x+k*10,6.6,z+.75).rotation.x=PI*.7
         mesh(base,new T.CylinderGeometry(.54,1.8,15,12),foil,x+k*10,-.5,z)
         for(const a of [-1,1])span(black,x+k*10+a*3.55,5.6,z+1.2,-a*3.55,3.7,-4.45,.105)
         box(base,beacon,.42,.42,.42,x+k*10,9.3,z-3.25)
@@ -148,6 +190,42 @@ function outposts(scene,t,{ground,clearance}){
     for(let k=first;k<base.children.length;k++)base.children[k].position.y+=h
   }
   batch(base);scene.add(base)
+
+  // Distant 360° planetary geological silhouettes tailored per non-Earth world
+  const pv=planet.visuals||{},rockColor=pv.stoneColor||0x8e9299
+  const hMat=new T.MeshStandardMaterial({color:rockColor,roughness:.95,metalness:.04})
+  const hGroup=horizon
+  if(planet.id==='mars'){
+    // Stratified Valles Marineris canyon mesas + broad Olympus Mons shield profile
+    const rustDark=metal(0x6e311f,.04,.95),rustMid=metal(0x9c4d32,.04,.92),rustTop=metal(0xc2704e,.04,.92)
+    for(const [mx,mz,mr,mh] of [[120,-910,130,115],[460,-890,110,102],[-520,-200,125,118],[950,-140,130,120]]){
+      mesh(hGroup,new T.CylinderGeometry(mr*.76,mr,mh*.5,10),rustDark,mx,mh*.25-20,mz)
+      mesh(hGroup,new T.CylinderGeometry(mr*.58,mr*.74,mh*.32,10),rustMid,mx,mh*.65-20,mz)
+      mesh(hGroup,new T.CylinderGeometry(mr*.44,mr*.56,mh*.18,9),rustTop,mx,mh*.9-20,mz)
+    }
+    mesh(hGroup,new T.ConeGeometry(380,145,18),rustMid,-240,42,-930).scale.set(1.3,1,1)
+  }else if(planet.id==='venus'){
+    // Hazy volcanic shield ridges + distant glowing magma fissures far off-track
+    const lavaGlow=new T.MeshBasicMaterial({color:0xff7b29})
+    for(const [mx,mz,mr,mh] of [[180,-900,180,96],[580,-860,150,82],[-420,-780,170,88],[930,-160,165,92]]){
+      mesh(hGroup,new T.ConeGeometry(mr,mh,12),hMat,mx,mh*.4-20,mz)
+    }
+    box(hGroup,lavaGlow,160,1.6,12,180,-12,-810)
+    box(hGroup,lavaGlow,110,1.4,10,-320,-12,-760)
+  }else if(planet.id==='mercury'){
+    // Jagged scorched lobate scarps (rupes)
+    for(const [mx,mz,w,h] of [[140,-905,280,118],[520,-890,220,98],[-460,-220,240,112],[940,-100,260,104]]){
+      mesh(hGroup,new T.ConeGeometry(w*.55,h,7),hMat,mx,h*.42-22,mz).scale.set(1.8,1,.65)
+    }
+  }else{
+    // Moon: far sunlit crater rim walls & central peaks
+    for(const [mx,mz,mr,mh] of [[210,-925,210,105],[-290,-895,185,92],[660,-885,195,96],[-560,-140,180,88],[960,-160,190,94]]){
+      mesh(hGroup,new T.ConeGeometry(mr,mh,10),hMat,mx,mh*.38-24,mz).scale.set(1.4,1,.8)
+    }
+  }
+  batch(hGroup)
+  hGroup.traverse(c=>{if(c.isMesh)c.castShadow=false})
+  scene.add(hGroup)
 }
 
 function dustPuffTexture(){
@@ -333,12 +411,18 @@ export class View{
     const trash=new Set([this.scene.environment])
     this.scene.traverse(o=>{
       if(o.geometry)trash.add(o.geometry)
-      if(o.material){trash.add(o.material);for(const key of ['map','normalMap','bumpMap','roughnessMap'])if(o.material[key])trash.add(o.material[key])}
+      if(o.material){
+        const mats=Array.isArray(o.material)?o.material:[o.material]
+        for(const mat of mats){
+          trash.add(mat)
+          for(const key of ['map','normalMap','bumpMap','roughnessMap','emissiveMap'])if(mat[key])trash.add(mat[key])
+        }
+      }
       o.shadow?.dispose()
       if(o.isInstancedMesh)o.dispose()
     })
     trash.forEach(r=>r?.dispose())
-    this.scene=null;this.cars=null;this.ghost=null;this.preview=null;this.moving=null;this.boostPads=null;this.chips=null;this.dust=null;this.traces=null;this.headlight=null;this.beams=null;this.jetLight=null;this.garageJetLight=null;this.boostPreview=false;this.boostSpec=null
+    this.scene=null;this.cars=null;this.ghost=null;this.preview=null;this.moving=null;this.boostPads=null;this.chips=null;this.dust=null;this.traces=null;this.headlight=null;this.beams=null;this.jetLight=null;this.garageJetLight=null;this.waterMap=null;this.earthBeacons=null;this.sunOffset=null;this.boostPreview=false;this.boostSpec=null
   }
   makeScene(withSky=true,planet=null,trackId=0){
     this.clear()
@@ -351,9 +435,9 @@ export class View{
     const sun=this.sun=new T.DirectionalLight(0xfff6ea,withSky?5.4:3.6)
     sun.castShadow=true
     sun.shadow.mapSize.setScalar(this.quality==='High'?2048:1024)
-    const span=withSky?44:5.5
-    Object.assign(sun.shadow.camera,{top:span,bottom:-span,left:-span,right:span,near:1,far:200})
-    sun.shadow.normalBias=withSky?.04:.022;sun.shadow.bias=withSky?-.0004:-.0002;sun.shadow.radius=2.5
+    const span=withSky?(this.quality==='High'?56:44):5.5
+    Object.assign(sun.shadow.camera,{top:span,bottom:-span,left:-span,right:span,near:1,far:220})
+    sun.shadow.normalBias=withSky?.035:.022;sun.shadow.bias=withSky?-.0004:-.0002;sun.shadow.radius=2.5
     scene.add(sun,sun.target)
     return scene
   }
@@ -392,6 +476,34 @@ export class View{
       car.animateBoost(.92,0)
     }
     this.sun.position.set(5,8,-5)
+    this.preview=car
+  }
+  setGarageLook(spec,look){
+    if(!this.scene||!this.preview){
+      this.garage(spec,look,this.boostPreview)
+      return
+    }
+    const old=this.preview
+    const trash=new Set()
+    for(const node of [old.root,old.shade]){
+      if(!node)continue
+      node.traverse(o=>{
+        if(o.geometry)trash.add(o.geometry)
+        if(o.material){
+          const mats=Array.isArray(o.material)?o.material:[o.material]
+          for(const mat of mats){
+            trash.add(mat)
+            for(const key of ['map','normalMap','bumpMap','roughnessMap','emissiveMap'])if(mat[key])trash.add(mat[key])
+          }
+        }
+      })
+      this.scene.remove(node)
+    }
+    trash.forEach(r=>r?.dispose())
+    const car=vehicle(spec,look,spec.number)
+    car.shade.position.y=.016
+    this.scene.add(car.root,car.shade)
+    if(this.boostPreview)car.animateBoost(.92,performance.now()*.001)
     this.preview=car
   }
   displayGarage(time){
@@ -433,13 +545,15 @@ export class View{
     else this.sun.color.setHex(trackHex).lerp(new T.Color(v.sunColor),.72)
     this.sun.intensity=v.sunIntensity??([5.4,5.1,4.8,4.9,4.7,4.6,4.5,4.45,4.4][t.id]*(v.sunIntensityMul||1))
     this.sky.rotation.y=[0,.51,-.14,1.18,2.05,-.92,1.62,-1.74,2.78][t.id]
-    const sunVector=new T.Vector3(62,sunY[t.id],32)
+    const sunOff=this.sunOffset=v.sunPos||[62,sunY[t.id],32]
+    const sunVector=new T.Vector3(sunOff[0],sunOff[1],sunOff[2])
     this.sky.getObjectByName('solarDisc').position.copy(sunVector).normalize().multiplyScalar(1470).applyAxisAngle(new T.Vector3(0,1,0),-this.sky.rotation.y)
     const rock=terrain(scene,t,planet)
+    this.waterMap=rock.waterMap||null
     this.moving=road(scene,t,rock,planet)
     this.boostPads=boostMarkers(scene,t)
-    if(planet.id==='earth')earthOutposts(scene,t,rock)
-    else outposts(scene,t,rock)
+    if(planet.id==='earth')this.earthBeacons=earthOutposts(scene,t,rock)?.beacons||[]
+    else{outposts(scene,t,rock,planet);this.earthBeacons=[]}
     const platePool=['04','18','33','12','55','64'].filter(n=>n!==race.drivers[0].model.number)
     this.cars=race.drivers.map((d,i)=>{
       const plate=i===0?d.model.number:(platePool[i-1]||String(10+i))
@@ -532,7 +646,17 @@ export class View{
       const p=t.at(h.s,hazardLane(h,race.time))
       g.position.set(p.x,t.height(h.s),p.z)
     }
-    this.boostPads?.(race.boostPads,performance.now()*.001)
+    const nowS=performance.now()*.001
+    this.boostPads?.(race.boostPads,nowS)
+    if(this.waterMap){
+      this.waterMap.offset.x=(this.waterMap.offset.x+dt*.022)%1
+      this.waterMap.offset.y=(this.waterMap.offset.y+dt*.014)%1
+    }
+    if(this.earthBeacons?.length){
+      for(let i=0;i<this.earthBeacons.length;i++){
+        this.earthBeacons[i].visible=((nowS*1.3+i*.41)%1)<.65
+      }
+    }
     this.traces(race.drivers)
     this.dust(race.drivers,dt)
     this.chips(race.drivers,dt)
@@ -555,7 +679,8 @@ export class View{
     c.fov=pose.fov;c.updateProjectionMatrix()
     c.rotation.set(...pose.rotation,'YXZ')
     this.sky.position.copy(c.position)
-    this.sun.position.set(d.x+62,d.deck+sunY[t.id],d.z+32)
+    const so=this.sunOffset||[62,sunY[t.id],32]
+    this.sun.position.set(d.x+so[0],d.deck+so[1],d.z+so[2])
     this.sun.target.position.set(d.x,d.deck,d.z)
     this.renderScene()
   }

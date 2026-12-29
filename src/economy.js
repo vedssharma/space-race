@@ -95,11 +95,21 @@ export function carIndexById(id) {
   return idx >= 0 ? idx : 0
 }
 
+export function normalizeHex(val) {
+  if (typeof val !== 'string') return null
+  const trimmed = val.trim().toLowerCase()
+  return /^#[0-9a-f]{6}$/.test(trimmed) ? trimmed : null
+}
+
 export function normalizeProgress(state) {
   const rawMoney = Number(state.money)
   state.money = Number.isFinite(rawMoney) ? Math.max(0, Math.floor(rawMoney)) : 0
   if (!state.unlocked || typeof state.unlocked !== 'object') state.unlocked = {}
   if (!state.equipped || typeof state.equipped !== 'object') state.equipped = {}
+  state.customColors = {
+    primary: normalizeHex(state.customColors?.primary),
+    secondary: normalizeHex(state.customColors?.secondary)
+  }
   const legacyCar = Number.isInteger(state.car) && cars[state.car]?.price === 0 ? cars[state.car].id : null
   if (!state.equipped.car && legacyCar) state.equipped.car = legacyCar
   for (const { id: cat } of categories) {
@@ -115,6 +125,21 @@ export function normalizeProgress(state) {
     state.equipped[cat] = unlocked.includes(state.equipped[cat]) ? state.equipped[cat] : starters[0]
   }
   return state
+}
+
+export function setCustomColor(state, slot, hex) {
+  normalizeProgress(state)
+  if (slot !== 'primary' && slot !== 'secondary') return { ok: false, reason: 'invalid_slot' }
+  const normalized = normalizeHex(hex)
+  if (!normalized) return { ok: false, reason: 'invalid_color' }
+  state.customColors[slot] = normalized
+  return { ok: true, slot, color: normalized }
+}
+
+export function clearCustomColors(state) {
+  normalizeProgress(state)
+  state.customColors = { primary: null, secondary: null }
+  return { ok: true }
 }
 
 export function isUnlocked(state, category, id) {
@@ -147,15 +172,26 @@ export function equipCosmetic(state, category, id) {
   normalizeProgress(state)
   if (!isUnlocked(state, category, id)) return { ok: false, reason: 'locked' }
   state.equipped[category] = id
+  if (category === 'body') {
+    state.customColors.primary = null
+    state.customColors.secondary = null
+  }
   return { ok: true, item: getCosmetic(category, id) }
 }
 
 export function resolvedCosmetics(state, overrides = {}) {
   normalizeProgress(state)
-  return {
-    body: getCosmetic('body', overrides.body || state.equipped.body),
-    decal: getCosmetic('decal', overrides.decal || state.equipped.decal),
-    tires: getCosmetic('tires', overrides.tires || state.equipped.tires),
-    boost: getCosmetic('boost', overrides.boost || state.equipped.boost)
+  let body = getCosmetic('body', overrides.body || state.equipped.body)
+  let decal = getCosmetic('decal', overrides.decal || state.equipped.decal)
+  const tires = getCosmetic('tires', overrides.tires || state.equipped.tires)
+  const boost = getCosmetic('boost', overrides.boost || state.equipped.boost)
+  if (!overrides.body) {
+    const { primary, secondary } = state.customColors
+    if (primary) body = { ...body, color: primary }
+    if (secondary) {
+      body = { ...body, accent: secondary }
+      decal = { ...decal, color: secondary }
+    }
   }
+  return { body, decal, tires, boost }
 }
