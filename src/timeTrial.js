@@ -65,7 +65,7 @@ export function createGhostRecorder(hz = GHOST_HZ) {
   };
 }
 
-export function sampleGhostPose(ghostData, time) {
+export function sampleGhostPose(ghostData, time, out) {
   if (!ghostData?.frames?.length || !Number.isFinite(time) || time < 0) {
     return null;
   }
@@ -88,6 +88,13 @@ export function sampleGhostPose(ghostData, time) {
   const yb = b[3] / 1000;
   const yaw = ya + Math.atan2(Math.sin(yb - ya), Math.cos(yb - ya)) * u;
 
+  if (out) {
+    out.x = x;
+    out.y = y;
+    out.z = z;
+    out.yaw = yaw;
+    return out;
+  }
   return { x, y, z, yaw };
 }
 

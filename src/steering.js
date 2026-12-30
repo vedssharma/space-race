@@ -1,10 +1,13 @@
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x))
 const angle = (a) => Math.atan2(Math.sin(a), Math.cos(a))
+const STEP = 1 / 120
+const ONE_MINUS_EXP_12 = 1 - Math.exp(-STEP * 12)
+const ONE_MINUS_EXP_16 = 1 - Math.exp(-STEP * 16)
 
 export function updatePlayerSteer(d, steer, dt) {
   const turningIn = steer !== 0 && (d.steer === 0 || Math.sign(steer) === Math.sign(d.steer))
-  const rate = turningIn ? 12 : 16
-  d.steer += (steer - d.steer) * (1 - Math.exp(-dt * rate))
+  const k = dt === STEP ? (turningIn ? ONE_MINUS_EXP_12 : ONE_MINUS_EXP_16) : (1 - Math.exp(-dt * (turningIn ? 12 : 16)))
+  d.steer += (steer - d.steer) * k
   return d.steer
 }
 
@@ -23,7 +26,7 @@ export function computePlayerCornering({
   center,
   handbrake,
   side,
-}) {
+}, out) {
   const cornerTightness = clamp((Math.abs(bend) - 0.003) / 0.018, 0, 1)
   let yawRate
   let wheelAngle
@@ -51,5 +54,13 @@ export function computePlayerCornering({
   const latBudget = Math.sqrt(Math.max(0, grip * grip - effectiveThrustForLat * effectiveThrustForLat))
   const sideDamp = handbrake ? 1.8 : 1.8 + 0.75 * cornerTightness
 
+  if (out) {
+    out.yawRate = yawRate
+    out.wheelAngle = wheelAngle
+    out.latBudget = latBudget
+    out.sideDamp = sideDamp
+    out.cornerTightness = cornerTightness
+    return out
+  }
   return { yawRate, wheelAngle, latBudget, sideDamp, cornerTightness }
 }

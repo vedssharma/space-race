@@ -2,13 +2,21 @@
  * Resolve ramp surface support, partial edge straddling, mid-ramp edge drop-off,
  * lip launch, and lateral side-wall collisions.
  */
-export function resolveRamps(race, d, prev, dt, g, vx, vz, rampRiseFn) {
+const rampPose = { x: 0, z: 0, yaw: 0 }
+const snappedPose = { x: 0, z: 0, yaw: 0 }
+
+export function resolveRamps(race, d, prev, dt, g, vx, vz, rampRiseFn, out) {
   const carHW = 1.08
   const wallHW = 1.23
   let floor = 0
   let onRamp = false
+  const ramps = race.track.ramps
+  const rampsSorted = ramps._sorted === true
+  const atInto = race.track.atInto
 
-  for (const r of race.track.ramps) {
+  for (let i = 0; i < ramps.length; i++) {
+    const r = ramps[i]
+    if (rampsSorted && r.s > d.s) break
     if (d.s < r.s || prev > r.s + r.len) continue
 
     const offset = d.lane - r.lane
@@ -17,7 +25,15 @@ export function resolveRamps(race, d, prev, dt, g, vx, vz, rampRiseFn) {
     if (dist > r.w / 2 + carHW) continue
 
     const cover = Math.max(0, Math.min(1, (r.w / 2 + carHW - dist) / (carHW + 0.38)))
-    const rise = rampRiseFn(r, g)
+    const rise = rampRiseFn
+      ? rampRiseFn(r, g)
+      : Math.min(
+          r.rise * (typeof race.rampScale === 'number' && g === race.gravity
+            ? race.rampScale
+            : Math.min(2.75, Math.max(1, Math.pow(g / 1.62, 0.56)))),
+          r.len * 0.17,
+          4.6
+        )
     const slope = rise / r.len
     const h = (d.s - r.s) * slope
     const hEff = h * (0.25 + 0.75 * cover)
@@ -33,12 +49,19 @@ export function resolveRamps(race, d, prev, dt, g, vx, vz, rampRiseFn) {
             const edgeRoll = sideSign * Math.min(0.36, Math.atan2(h * 0.85, carHW * 2) * (1 - cover * 0.65))
             d.roll += (edgeRoll - d.roll) * Math.min(1, dt * 18)
           }
-          d.rampClimb = { slope: effSlope, sideSign, cover, sEnd: r.s + r.len }
+          if (d.rampClimb) {
+            d.rampClimb.slope = effSlope
+            d.rampClimb.sideSign = sideSign
+            d.rampClimb.cover = cover
+            d.rampClimb.sEnd = r.s + r.len
+          } else {
+            d.rampClimb = { slope: effSlope, sideSign, cover, sEnd: r.s + r.len }
+          }
         }
       } else if (!d.air && d.s > r.s + 1.2) {
-        const here = race.track.at(d.s)
+        const here = atInto ? atInto(d.s, 0, rampPose) : race.track.at(d.s)
         const targetLane = r.lane + sideSign * (r.w / 2 + wallHW)
-        const snapped = race.track.at(d.s, targetLane)
+        const snapped = atInto ? atInto(d.s, targetLane, snappedPose) : race.track.at(d.s, targetLane)
         d.x = snapped.x
         d.z = snapped.z
         d.lane = targetLane
@@ -63,7 +86,7 @@ export function resolveRamps(race, d, prev, dt, g, vx, vz, rampRiseFn) {
       if (!d.air && d.y > Math.max(0.06, rise * (0.25 + 0.75 * cover) - 0.28)) {
         const fwd = Math.max(0, (d.s - prev) / dt)
         d.vy = fwd * (effSlope + d.grade)
-        d.v *= Math.cos(Math.atan(effSlope))
+        d.v *= 1 / Math.sqrt(1 + effSlope * effSlope)
         d.air = dt
         if (cover < 0.95) {
           d.roll = Math.max(-0.45, Math.min(0.45, d.roll + sideSign * 0.14 * (1 - cover)))
@@ -76,8 +99,9 @@ export function resolveRamps(race, d, prev, dt, g, vx, vz, rampRiseFn) {
 
   if (!onRamp && !d.air && d.rampClimb && d.y > 0.08) {
     const fwd = Math.max(0, (d.s - prev) / dt)
-    d.vy = fwd * (d.rampClimb.slope + d.grade)
-    d.v *= Math.cos(Math.atan(d.rampClimb.slope))
+    const rcSlope = d.rampClimb.slope
+    d.vy = fwd * (rcSlope + d.grade)
+    d.v *= 1 / Math.sqrt(1 + rcSlope * rcSlope)
     d.air = dt
     d.roll = Math.max(-0.45, Math.min(0.45, d.roll + d.rampClimb.sideSign * 0.16))
     d.rampClimb = null
@@ -85,5 +109,11 @@ export function resolveRamps(race, d, prev, dt, g, vx, vz, rampRiseFn) {
     d.rampClimb = null
   }
 
+  if (out) {
+    out.floor = floor
+    out.vx = vx
+    out.vz = vz
+    return out
+  }
   return { floor, vx, vz }
 }

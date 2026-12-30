@@ -3,8 +3,12 @@ import engineUrl from './assets/engine.wav'
 
 import {clamp,mix} from './mix.js'
 import {MusicEngine} from './music.js'
+const lastTargets=new WeakMap()
 const smooth=(param,value,t,time=.045)=>{
   if(param&&Number.isFinite(value)&&Number.isFinite(t)&&Number.isFinite(time)){
+    const prev=lastTargets.get(param)
+    if(prev!==undefined&&Math.abs(value-prev)<1e-4)return
+    lastTargets.set(param,value)
     param.setTargetAtTime(value,t,time)
   }
 }
@@ -18,6 +22,8 @@ export class AudioBus{
     this.music=new MusicEngine()
     this.banks=[]
     this.layers={}
+    this._layerList=[]
+    this._levels={road:0,skid:0,grit:0,grind:0,jet:0}
     this.fx={}
     this.ctx=null
     this.meter=null
@@ -95,12 +101,15 @@ export class AudioBus{
     })
     this.banks.push({...loop(growl,this.motor),name:'intake'})
     const random=()=>Math.random()*2-1
-    const noise=make(2,random)
+    const noise=make(1,random)
     this.layers={}
+    this._layerList=[]
     for(const [name,hz,q] of [['road',106,.64],['skid',760,.65],['grit',2230,1.3],['grind',380,2.5],['jet',520,.45]]){
       const filter=c.createBiquadFilter();filter.type='bandpass';filter.frequency.value=hz
       filter.Q.value=q;filter.connect(this.level)
-      this.layers[name]=loop(noise,filter)
+      const layer=loop(noise,filter)
+      this.layers[name]=layer
+      this._layerList.push([name,layer])
     }
     // Short cabin transients. Each has an initial impulse, a panel resonance
     // and a different decay. Create these once so a pile-up doesn't allocate PCM.
@@ -187,8 +196,14 @@ export class AudioBus{
       smooth(amp.gain,m[name],t,.027)
       smooth(source.playbackRate,m[name+'Rate']??m.growl,t,.025)
     }
-    const levels={road:m.road*.42,skid:m.skid*.28,grit:m.grit*.24,grind:m.grit*.58,jet:m.boost*.52}
-    for(const [k,layer] of Object.entries(this.layers)){
+    const levels=this._levels
+    levels.road=m.road*.42
+    levels.skid=m.skid*.28
+    levels.grit=m.grit*.24
+    levels.grind=m.grit*.58
+    levels.jet=m.boost*.52
+    for(let i=0;i<this._layerList.length;i++){
+      const entry=this._layerList[i],k=entry[0],layer=entry[1]
       smooth(layer.amp.gain,levels[k],t,.028)
       smooth(layer.source.playbackRate,k==='jet'?.95+m.boost*.65:.6+m.road*.74,t)
     }

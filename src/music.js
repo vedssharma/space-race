@@ -375,6 +375,12 @@ export class MusicEngine {
     this.delayL = null
     this.delayR = null
     this.reverbSend = null
+    this.snareFilter = null
+    this.closedHatFilter = null
+    this.openHatFilter = null
+    this.arpFilter = null
+    this.arpPanners = null
+    this._lastSpeedQ = 0
     this.state = {
       mode: 'menu',
       planet: 'moon',
@@ -482,7 +488,7 @@ export class MusicEngine {
         const send = ctx.createGain()
         send.gain.value = 0.36
         const conv = ctx.createConvolver()
-        conv.buffer = createReverbImpulse(ctx, 1.3)
+        conv.buffer = createReverbImpulse(ctx, 1.0)
         const hp = ctx.createBiquadFilter()
         hp.type = 'highpass'
         hp.frequency.value = 280
@@ -495,6 +501,43 @@ export class MusicEngine {
         this.reverbSend = send
       } catch {
         this.reverbSend = null
+      }
+    }
+
+    // Persistent shared drum filters and arp filter/panner lanes (avoids per-16th-note node churn)
+    this.snareFilter = ctx.createBiquadFilter()
+    this.snareFilter.type = 'bandpass'
+    this.snareFilter.frequency.value = 1850
+    this.snareFilter.Q.value = 0.85
+    this.snareFilter.connect(this.drumBus)
+    if (this.reverbSend) this.snareFilter.connect(this.reverbSend)
+
+    this.closedHatFilter = ctx.createBiquadFilter()
+    this.closedHatFilter.type = 'highpass'
+    this.closedHatFilter.frequency.value = 8200
+    this.closedHatFilter.connect(this.drumBus)
+
+    this.openHatFilter = ctx.createBiquadFilter()
+    this.openHatFilter.type = 'highpass'
+    this.openHatFilter.frequency.value = 6800
+    this.openHatFilter.connect(this.drumBus)
+
+    this.arpFilter = ctx.createBiquadFilter()
+    this.arpFilter.type = 'lowpass'
+    this.arpFilter.frequency.value = 3200
+    this.arpFilter.Q.value = 1.4
+    this.arpFilter.connect(this.tonalBus)
+    if (this.delaySend) this.arpFilter.connect(this.delaySend)
+    if (this.reverbSend) this.arpFilter.connect(this.reverbSend)
+
+    this.arpPanners = null
+    if (typeof ctx.createStereoPanner === 'function') {
+      this.arpPanners = []
+      for (let i = 0; i < 4; i++) {
+        const panner = ctx.createStereoPanner()
+        panner.pan.value = (i - 1.5) * 0.36
+        panner.connect(this.arpFilter)
+        this.arpPanners.push(panner)
       }
     }
 
@@ -534,6 +577,9 @@ export class MusicEngine {
     targetGain *= this.volume
     safeSmooth(this.masterGain.gain, targetGain, now, active ? 0.09 : 0.04)
     safeSmooth(this.masterFilter.frequency, targetFilter, now, 0.11)
+    if (this.arpFilter) {
+      safeSmooth(this.arpFilter.frequency, this.state.boosting ? 5200 : 3200, now, 0.05)
+    }
   }
 
   setVolume(v) {
@@ -549,6 +595,9 @@ export class MusicEngine {
     const prevPlanet = this.state.planet
     const prevTrack = this.state.track
     const prevHidden = this.state.hidden
+    const prevBoosting = this.state.boosting
+    const prevAir = this.state.air
+    const prevVictory = this.state.victory
 
     if (typeof next.mode === 'string' && Object.prototype.hasOwnProperty.call(MODE_PROFILES, next.mode)) {
       this.state.mode = next.mode
@@ -566,6 +615,15 @@ export class MusicEngine {
     if ('hidden' in next) this.state.hidden = Boolean(next.hidden)
     if ('victory' in next) this.state.victory = Boolean(next.victory)
 
+    const speedQ = Math.round(this.state.speed * 50) / 50
+    const mixChanged =
+      prevMode !== this.state.mode ||
+      prevHidden !== this.state.hidden ||
+      prevBoosting !== this.state.boosting ||
+      prevAir !== this.state.air ||
+      prevVictory !== this.state.victory ||
+      speedQ !== this._lastSpeedQ
+
     const songChanged = prevPlanet !== this.state.planet || prevTrack !== this.state.track
     // Start the new song cleanly on Bar 1 Beat 1, or drop onto Beat 1 when lights go green.
     if (songChanged || (prevMode === 'countdown' && this.state.mode === 'race')) {
@@ -574,8 +632,11 @@ export class MusicEngine {
     if (songChanged) {
       this._updateDelayTimes()
     }
-    if (this.ctx) {
-      this._updateMix(this.ctx.currentTime || 0)
+    if (mixChanged || songChanged) {
+      this._lastSpeedQ = speedQ
+      if (this.ctx) {
+        this._updateMix(this.ctx.currentTime || 0)
+      }
     }
     if (prevHidden !== this.state.hidden) {
       if (this.state.hidden) {
@@ -621,7 +682,6 @@ export class MusicEngine {
     const c = this.ctx
     if (!c || !this.enabled || this.state.hidden || c.state !== 'running') return
     const now = Number.isFinite(c.currentTime) ? c.currentTime : 0
-    this._updateMix(now)
 
     const song = this._currentSong()
     const stepDur = 60 / song.bpm / 4
@@ -804,29 +864,20 @@ export class MusicEngine {
     osc.type = this.state.boosting ? 'sawtooth' : 'triangle'
     osc.frequency.value = midiToHz(midi)
 
-    const filter = c.createBiquadFilter()
-    filter.type = 'lowpass'
-    filter.frequency.value = this.state.boosting ? 5200 : 3200
-    filter.Q.value = 1.4
-
     const env = c.createGain()
     safeSet(env.gain, 0.0001, time)
     safeLinRamp(env.gain, vol, time + 0.006)
     safeExpRamp(env.gain, 0.0001, time + dur)
 
-    osc.connect(filter)
-    filter.connect(env)
-
-    let out = env
-    if (typeof c.createStereoPanner === 'function') {
-      const panner = c.createStereoPanner()
-      panner.pan.value = Math.max(-1, Math.min(1, pan))
-      env.connect(panner)
-      out = panner
+    osc.connect(env)
+    if (this.arpPanners) {
+      const lane = Math.max(0, Math.min(3, Math.round(pan / 0.36 + 1.5)))
+      env.connect(this.arpPanners[lane])
+    } else if (this.arpFilter) {
+      env.connect(this.arpFilter)
+    } else {
+      env.connect(this.tonalBus)
     }
-    out.connect(this.tonalBus)
-    if (this.delaySend) out.connect(this.delaySend)
-    if (this.reverbSend) out.connect(this.reverbSend)
 
     osc.start(time)
     osc.stop(time + dur + 0.03)
@@ -957,19 +1008,18 @@ export class MusicEngine {
     if (this.noiseBuffer) {
       const src = c.createBufferSource()
       src.buffer = this.noiseBuffer
-      const bp = c.createBiquadFilter()
-      bp.type = 'bandpass'
-      bp.frequency.value = 1850
-      bp.Q.value = 0.85
 
       const nEnv = c.createGain()
       safeSet(nEnv.gain, Math.max(0.0001, vol), time)
       safeExpRamp(nEnv.gain, 0.0001, time + 0.16)
 
-      src.connect(bp)
-      bp.connect(nEnv)
-      nEnv.connect(this.drumBus)
-      if (this.reverbSend) nEnv.connect(this.reverbSend)
+      src.connect(nEnv)
+      if (this.snareFilter) {
+        nEnv.connect(this.snareFilter)
+      } else {
+        nEnv.connect(this.drumBus)
+        if (this.reverbSend) nEnv.connect(this.reverbSend)
+      }
       src.start(time)
       src.stop?.(time + 0.18)
     }
@@ -994,18 +1044,14 @@ export class MusicEngine {
     if (!this.noiseBuffer) return
     const src = c.createBufferSource()
     src.buffer = this.noiseBuffer
-    const hp = c.createBiquadFilter()
-    hp.type = 'highpass'
-    hp.frequency.value = open ? 6800 : 8200
 
     const dur = open ? 0.14 : 0.045
     const env = c.createGain()
     safeSet(env.gain, Math.max(0.0001, vol), time)
     safeExpRamp(env.gain, 0.0001, time + dur)
 
-    src.connect(hp)
-    hp.connect(env)
-    env.connect(this.drumBus)
+    src.connect(env)
+    env.connect((open ? this.openHatFilter : this.closedHatFilter) || this.drumBus)
     src.start(time)
     src.stop?.(time + dur + 0.02)
   }

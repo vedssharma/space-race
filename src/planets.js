@@ -264,3 +264,28 @@ export function recordTop2Finish(state, planetId, trackId, place, mode = 'race')
     required: REQUIRED_OPENING_TRACKS.length
   }
 }
+
+const PLANET_SURFACES = {
+  moon: { type: 'dust', color: 0xb8b3aa, wet: 0.0, roadDust: 0.18, offroadRate: 1.0, smokeColor: 0xd0ccc4, skidColor: 0x262426, offroadSkidColor: 0x3b3835 },
+  mercury: { type: 'dust', color: 0x8f877d, wet: 0.0, roadDust: 0.20, offroadRate: 1.0, smokeColor: 0xb8b0a6, skidColor: 0x222020, offroadSkidColor: 0x3a3530 },
+  venus: { type: 'dust', color: 0xb88242, wet: 0.0, roadDust: 0.22, offroadRate: 1.0, smokeColor: 0xd4ad76, skidColor: 0x291e14, offroadSkidColor: 0x4d341a },
+  mars: { type: 'dust', color: 0xb85e3a, wet: 0.0, roadDust: 0.25, offroadRate: 1.1, smokeColor: 0xd48e6e, skidColor: 0x2b1a14, offroadSkidColor: 0x5c2d1b }
+}
+
+const EARTH_SURFACES = [
+  { type: 'mud', color: 0x5a544a, wet: 0.45, roadDust: 0.08, offroadRate: 1.2, smokeColor: 0xdde3ea, skidColor: 0x111114, offroadSkidColor: 0x3b3428 },
+  { type: 'dust', color: 0xb35e3a, wet: 0.0, roadDust: 0.18, offroadRate: 1.2, smokeColor: 0xd9a88e, skidColor: 0x161212, offroadSkidColor: 0x5c301d },
+  { type: 'mud', color: 0x3b4048, wet: 0.72, roadDust: 0.06, offroadRate: 1.1, smokeColor: 0xc8d8eb, skidColor: 0x0e0f12, offroadSkidColor: 0x22262e },
+  { type: 'dust', color: 0xcfb07e, wet: 0.0, roadDust: 0.22, offroadRate: 1.25, smokeColor: 0xe6d4b3, skidColor: 0x1b1714, offroadSkidColor: 0x6b5638 },
+  { type: 'mud', color: 0x7a8086, wet: 0.58, roadDust: 0.08, offroadRate: 1.2, smokeColor: 0xe4edf5, skidColor: 0x121317, offroadSkidColor: 0x45494f },
+  { type: 'mud', color: 0x5c5349, wet: 0.40, roadDust: 0.07, offroadRate: 1.1, smokeColor: 0xd8dce3, skidColor: 0x111114, offroadSkidColor: 0x38322b },
+  { type: 'mud', color: 0x42454c, wet: 0.65, roadDust: 0.06, offroadRate: 1.1, smokeColor: 0xcfd6e0, skidColor: 0x0f1013, offroadSkidColor: 0x27292e },
+  { type: 'mud', color: 0x4f3d2c, wet: 0.55, roadDust: 0.10, offroadRate: 1.35, smokeColor: 0xdadfe6, skidColor: 0x131214, offroadSkidColor: 0x36281c },
+  { type: 'mud', color: 0x4a4542, wet: 0.62, roadDust: 0.09, offroadRate: 1.3, smokeColor: 0xdce2ea, skidColor: 0x111114, offroadSkidColor: 0x332c26 }
+]
+
+export function surfaceProfile(planetOrId = 'moon', trackId = 0) {
+  const id = typeof planetOrId === 'object' && planetOrId ? planetOrId.id : planetOrId
+  if (id === 'earth') return EARTH_SURFACES[trackId] || EARTH_SURFACES[0]
+  return PLANET_SURFACES[id] || PLANET_SURFACES.moon
+}

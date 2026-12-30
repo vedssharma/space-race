@@ -101,8 +101,40 @@ export function normalizeHex(val) {
   return /^#[0-9a-f]{6}$/.test(trimmed) ? trimmed : null
 }
 
+const categoryMeta = categories.map(({ id: cat }) => {
+  const list = cosmetics[cat]
+  const starters = list.filter(item => item.price === 0).map(item => item.id)
+  const valid = new Set(list.map(item => item.id))
+  return { cat, starters, valid }
+})
+
 export function normalizeProgress(state) {
   const rawMoney = Number(state.money)
+  const validMoney = Number.isFinite(rawMoney) && rawMoney >= 0 && Math.floor(rawMoney) === rawMoney
+  if (validMoney && state.unlocked && typeof state.unlocked === 'object' && state.equipped && typeof state.equipped === 'object' && state.customColors && typeof state.customColors === 'object') {
+    const p = state.customColors.primary, s = state.customColors.secondary
+    const colorsOk = (p === null || (typeof p === 'string' && normalizeHex(p) === p)) && (s === null || (typeof s === 'string' && normalizeHex(s) === s))
+    if (colorsOk) {
+      let ok = true
+      for (let m = 0; m < categoryMeta.length && ok; m++) {
+        const { cat, starters, valid } = categoryMeta[m]
+        const arr = state.unlocked[cat]
+        if (!Array.isArray(arr) || arr.length < starters.length) { ok = false; break }
+        for (let i = 0; i < arr.length; i++) {
+          const id = arr[i]
+          if (!valid.has(id)) { ok = false; break }
+          for (let j = 0; j < i; j++) { if (arr[j] === id) { ok = false; break } }
+          if (!ok) break
+        }
+        if (!ok) break
+        for (let i = 0; i < starters.length; i++) {
+          if (!arr.includes(starters[i])) { ok = false; break }
+        }
+        if (!ok || !arr.includes(state.equipped[cat])) { ok = false; break }
+      }
+      if (ok) return state
+    }
+  }
   state.money = Number.isFinite(rawMoney) ? Math.max(0, Math.floor(rawMoney)) : 0
   if (!state.unlocked || typeof state.unlocked !== 'object') state.unlocked = {}
   if (!state.equipped || typeof state.equipped !== 'object') state.equipped = {}
@@ -112,13 +144,12 @@ export function normalizeProgress(state) {
   }
   const legacyCar = Number.isInteger(state.car) && cars[state.car]?.price === 0 ? cars[state.car].id : null
   if (!state.equipped.car && legacyCar) state.equipped.car = legacyCar
-  for (const { id: cat } of categories) {
-    const list = cosmetics[cat]
-    const starters = list.filter(item => item.price === 0).map(item => item.id)
-    const valid = new Set(list.map(item => item.id))
+  for (let m = 0; m < categoryMeta.length; m++) {
+    const { cat, starters, valid } = categoryMeta[m]
     const rawList = Array.isArray(state.unlocked[cat]) ? state.unlocked[cat] : []
-    const unlocked = [...starters]
-    for (const itemId of rawList) {
+    const unlocked = starters.slice()
+    for (let i = 0; i < rawList.length; i++) {
+      const itemId = rawList[i]
       if (valid.has(itemId) && !unlocked.includes(itemId)) unlocked.push(itemId)
     }
     state.unlocked[cat] = unlocked

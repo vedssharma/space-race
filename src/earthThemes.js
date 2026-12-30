@@ -2,6 +2,7 @@ import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { metal, box, mesh } from './vehicle.js'
 import { cityFacadeSet } from './cityBuilder.js'
+import { sculptMountainGeo } from './geoSculpt.js'
 
 const { PI, sin, cos, abs, max, min, atan2 } = Math
 
@@ -284,47 +285,27 @@ export function earthOutposts(scene, t, { ground, clearance }) {
   const horizon = new T.Group()
   const beaconMeshes = []
 
-  const concrete = metal(0xc8c5bc, 0.08, 0.85)
-  const paleLimestone = metal(0xd8cfbd, 0.06, 0.88)
-  const creamStone = metal(0xe4dccb, 0.05, 0.84)
-  const darkStone = metal(0x464b55, 0.08, 0.9)
-  const darkSteel = metal(0x232834, 0.65, 0.38)
-  const bronzeIron = metal(0x4a4035, 0.58, 0.44)
-  const silver = metal(0xd4d8de, 0.78, 0.28)
-  const gateRed = metal(0xc93b21, 0.35, 0.52)
-  const sandStone = metal(0xd1a266, 0.04, 0.92)
-  const ochreStone = metal(0xc97b3b, 0.04, 0.92)
-  const buffStone = metal(0xe6be8a, 0.04, 0.9)
-  const canyonRock = metal(0x9e4b2c, 0.05, 0.92)
-  const darkRedRock = metal(0x702c1a, 0.05, 0.94)
-  const terracotta = metal(0xb86246, 0.06, 0.86)
-  const granite = metal(0x969aa1, 0.06, 0.9)
-  const timber = metal(0x694326, 0.04, 0.88)
-  const sequoiaBark = metal(0x6d3520, 0.04, 0.9)
-  const foliage = metal(0x24592c, 0.03, 0.9)
-  const roofWhite = metal(0xeef4fa, 0.05, 0.75)
-  const skytreeWhite = metal(0xdce6f0, 0.35, 0.45)
-  const roofRed = metal(0xb32a20, 0.15, 0.65)
-  const slateRoof = metal(0x3a4454, 0.18, 0.62)
-  const libertyGreen = metal(0x5ba693, 0.24, 0.62)
-  const glassBlue = new T.MeshStandardMaterial({ color: 0x3b5875, metalness: 0.72, roughness: 0.16 })
-  const sfBayGlass = new T.MeshStandardMaterial({ color: 0x5c8ab0, metalness: 0.68, roughness: 0.16 })
-  const louvreGlass = new T.MeshStandardMaterial({ color: 0x76b8e0, metalness: 0.65, roughness: 0.12, transparent: true, opacity: 0.86 })
-  const waterGlow = new T.MeshBasicMaterial({ color: 0xd0f0ff })
-  const waterMist = new T.MeshBasicMaterial({ color: 0xe6f6ff, transparent: true, opacity: 0.45, depthWrite: false })
-  const goldMat = new T.MeshStandardMaterial({ color: 0xdcb44c, metalness: 0.88, roughness: 0.24 })
-  const goldGlow = new T.MeshBasicMaterial({ color: 0xffd166 })
-  const warmWhiteLight = new T.MeshBasicMaterial({ color: 0xfff0d4 })
-  const ikiBlueLight = new T.MeshBasicMaterial({ color: 0x8cd8ff })
-  const winWarm = new T.MeshBasicMaterial({ color: 0xffe099 })
-  const beaconRed = new T.MeshBasicMaterial({ color: 0xff2f1f })
+  const matCache = new Map()
+  const getMat = (key, fn) => {
+    let m = matCache.get(key)
+    if (!m) { m = fn(); matCache.set(key, m) }
+    return m
+  }
+  const ensureIndexed = g => {
+    if (!g.index) {
+      const count = g.attributes.position.count
+      const idx = count > 65535 ? new Uint32Array(count) : new Uint16Array(count)
+      for (let i = 0; i < count; i++) idx[i] = i
+      g.setIndex(new T.BufferAttribute(idx, 1))
+    }
+    return g
+  }
 
   const facadeMat = (style, variant, emitInt, metalness = 0.25, normScale = 0.65) => {
     const { map, emissiveMap, roughnessMap, normalMap } = cityFacadeSet(style, variant)
-    return new T.MeshStandardMaterial({
+    const opts = {
       color: 0xffffff,
       map,
-      emissiveMap,
       emissive: emitInt > 0 ? 0xffffff : 0x000000,
       emissiveIntensity: emitInt,
       roughnessMap,
@@ -332,20 +313,57 @@ export function earthOutposts(scene, t, { ground, clearance }) {
       normalScale: new T.Vector2(normScale, normScale),
       roughness: 0.88,
       metalness
-    })
+    }
+    if (emissiveMap) opts.emissiveMap = emissiveMap
+    return new T.MeshStandardMaterial(opts)
   }
 
-  const sfGlassMat = t.id === 0 ? facadeMat('city_sf', 0, 0, 0.50, 0.6) : null
-  const sfGraniteMat = t.id === 0 ? facadeMat('city_sf', 1, 0, 0.18, 0.7) : null
-  const tokyoGlassMat = t.id === 2 ? facadeMat('city_neon', 0, 0.52, 0.48, 0.6) : null
-  const tokyoConcreteMat = t.id === 2 ? facadeMat('city_neon', 1, 0.44, 0.12, 0.75) : null
-  const tokyoDarkMat = t.id === 2 ? facadeMat('city_neon', 2, 0.48, 0.28, 0.65) : null
-  const parisStoneMat = t.id === 5 ? facadeMat('city_paris', 0, 0.24, 0.06, 0.85) : null
-  const parisOchreMat = t.id === 5 ? facadeMat('city_paris', 1, 0.24, 0.06, 0.85) : null
-  const nycGlassMat = t.id === 6 ? facadeMat('city_nyc', 0, 0.46, 0.48, 0.6) : null
-  const nycLimestoneMat = t.id === 6 ? facadeMat('city_nyc', 1, 0.42, 0.14, 0.8) : null
-  const nycBrickMat = t.id === 6 ? facadeMat('city_nyc', 2, 0.40, 0.08, 0.85) : null
-  const nycBronzeMat = t.id === 6 ? facadeMat('city_nyc', 3, 0.42, 0.34, 0.65) : null
+  const concrete = () => getMat('concrete', () => metal(0xc8c5bc, 0.08, 0.85))
+  const paleLimestone = () => getMat('paleLimestone', () => metal(0xd8cfbd, 0.06, 0.88))
+  const creamStone = () => getMat('creamStone', () => metal(0xe4dccb, 0.05, 0.84))
+  const darkStone = () => getMat('darkStone', () => metal(0x464b55, 0.08, 0.9))
+  const darkSteel = () => getMat('darkSteel', () => metal(0x232834, 0.65, 0.38))
+  const bronzeIron = () => getMat('bronzeIron', () => metal(0x4a4035, 0.58, 0.44))
+  const silver = () => getMat('silver', () => metal(0xd4d8de, 0.78, 0.28))
+  const gateRed = () => getMat('gateRed', () => metal(0xc93b21, 0.35, 0.52))
+  const sandStone = () => getMat('sandStone', () => metal(0xd1a266, 0.04, 0.92))
+  const buffStone = () => getMat('buffStone', () => metal(0xe6be8a, 0.04, 0.9))
+  const canyonRock = () => getMat('canyonRock', () => metal(0x9e4b2c, 0.05, 0.92))
+  const darkRedRock = () => getMat('darkRedRock', () => metal(0x702c1a, 0.05, 0.94))
+  const terracotta = () => getMat('terracotta', () => metal(0xb86246, 0.06, 0.86))
+  const granite = () => getMat('granite', () => metal(0x969aa1, 0.06, 0.9))
+  const timber = () => getMat('timber', () => metal(0x694326, 0.04, 0.88))
+  const sequoiaBark = () => getMat('sequoiaBark', () => metal(0x6d3520, 0.04, 0.9))
+  const foliage = () => getMat('foliage', () => metal(0x24592c, 0.03, 0.9))
+  const roofWhite = () => getMat('roofWhite', () => metal(0xeef4fa, 0.05, 0.75))
+  const skytreeWhite = () => getMat('skytreeWhite', () => metal(0xdce6f0, 0.35, 0.45))
+  const roofRed = () => getMat('roofRed', () => metal(0xb32a20, 0.15, 0.65))
+  const slateRoof = () => getMat('slateRoof', () => metal(0x3a4454, 0.18, 0.62))
+  const libertyGreen = () => getMat('libertyGreen', () => metal(0x5ba693, 0.24, 0.62))
+  const glassBlue = () => getMat('glassBlue', () => new T.MeshStandardMaterial({ color: 0x3b5875, metalness: 0.72, roughness: 0.16 }))
+  const sfBayGlass = () => getMat('sfBayGlass', () => new T.MeshStandardMaterial({ color: 0x5c8ab0, metalness: 0.68, roughness: 0.16 }))
+  const louvreGlass = () => getMat('louvreGlass', () => new T.MeshStandardMaterial({ color: 0x76b8e0, metalness: 0.65, roughness: 0.12, transparent: true, opacity: 0.86 }))
+  const waterGlow = () => getMat('waterGlow', () => new T.MeshBasicMaterial({ color: 0xd0f0ff }))
+  const waterMist = () => getMat('waterMist', () => new T.MeshBasicMaterial({ color: 0xe6f6ff, transparent: true, opacity: 0.45, depthWrite: false }))
+  const goldMat = () => getMat('goldMat', () => new T.MeshStandardMaterial({ color: 0xdcb44c, metalness: 0.88, roughness: 0.24 }))
+  const goldGlow = () => getMat('goldGlow', () => new T.MeshBasicMaterial({ color: 0xffd166 }))
+  const warmWhiteLight = () => getMat('warmWhiteLight', () => new T.MeshBasicMaterial({ color: 0xfff0d4 }))
+  const ikiBlueLight = () => getMat('ikiBlueLight', () => new T.MeshBasicMaterial({ color: 0x8cd8ff }))
+  const winWarm = () => getMat('winWarm', () => new T.MeshBasicMaterial({ color: 0xffe099 }))
+  const beaconRed = () => getMat('beaconRed', () => new T.MeshBasicMaterial({ color: 0xff2f1f }))
+  const vertexMat = (roughness = 0.92, metalness = 0.04) => getMat(`vtx_${roughness}_${metalness}`, () => new T.MeshStandardMaterial({ vertexColors: true, roughness, metalness }))
+
+  const sfGlassMat = () => getMat('sfGlassMat', () => facadeMat('city_sf', 0, 0, 0.50, 0.6))
+  const sfGraniteMat = () => getMat('sfGraniteMat', () => facadeMat('city_sf', 1, 0, 0.18, 0.7))
+  const tokyoGlassMat = () => getMat('tokyoGlassMat', () => facadeMat('city_neon', 0, 0.52, 0.48, 0.6))
+  const tokyoConcreteMat = () => getMat('tokyoConcreteMat', () => facadeMat('city_neon', 1, 0.44, 0.12, 0.75))
+  const tokyoDarkMat = () => getMat('tokyoDarkMat', () => facadeMat('city_neon', 2, 0.48, 0.28, 0.65))
+  const parisStoneMat = () => getMat('parisStoneMat', () => facadeMat('city_paris', 0, 0.24, 0.06, 0.85))
+  const parisOchreMat = () => getMat('parisOchreMat', () => facadeMat('city_paris', 1, 0.24, 0.06, 0.85))
+  const nycGlassMat = () => getMat('nycGlassMat', () => facadeMat('city_nyc', 0, 0.46, 0.48, 0.6))
+  const nycLimestoneMat = () => getMat('nycLimestoneMat', () => facadeMat('city_nyc', 1, 0.42, 0.14, 0.8))
+  const nycBrickMat = () => getMat('nycBrickMat', () => facadeMat('city_nyc', 2, 0.40, 0.08, 0.85))
+  const nycBronzeMat = () => getMat('nycBronzeMat', () => facadeMat('city_nyc', 3, 0.42, 0.34, 0.65))
 
   const span = (parent, m, x1, y1, z1, x2, y2, z2, r = 0.25) => {
     const dx = x2 - x1, dy = y2 - y1, dz = z2 - z1
@@ -375,7 +393,7 @@ export function earthOutposts(scene, t, { ground, clearance }) {
   }
 
   const addBeacon = (x, y, z, r = 0.9) => {
-    const b = mesh(scene, new T.SphereGeometry(r, 8, 6), beaconRed, x, y, z)
+    const b = mesh(scene, new T.SphereGeometry(r, 8, 6), beaconRed(), x, y, z)
     b.castShadow = false; b.receiveShadow = false
     beaconMeshes.push(b)
   }
@@ -387,7 +405,7 @@ export function earthOutposts(scene, t, { ground, clearance }) {
     const buckets = new Map()
     for (const child of collected) {
       const raw = child.geometry
-      const g = raw.index ? raw.toNonIndexed() : raw.clone()
+      const g = ensureIndexed(raw.clone())
       g.applyMatrix4(child.matrixWorld)
       if (!g.attributes.normal) g.computeVertexNormals()
       const hasUv = Boolean(g.attributes.uv && (child.material.map || child.material.emissiveMap || child.material.normalMap))
@@ -402,8 +420,8 @@ export function earthOutposts(scene, t, { ground, clearance }) {
     for (const { mat, geos } of buckets.values()) {
       const merged = mergeGeometries(geos, false)
       const item = mesh(group, merged, mat)
-      item.castShadow = castShadow
-      item.receiveShadow = true
+      item.castShadow = castShadow && !mat.isMeshBasicMaterial
+      item.receiveShadow = !mat.isMeshBasicMaterial
       for (const g of geos) g.dispose()
     }
   }
@@ -506,14 +524,14 @@ export function earthOutposts(scene, t, { ground, clearance }) {
       const f1 = 1 - (c + 1) / courses
       const rBot = size * f0
       const rTop = size * (f1 * 0.94 + f0 * 0.06)
-      const mat = (hasSmoothCap && c >= courses - 2) ? creamStone : (c % 2 === 0 ? sandStone : buffStone)
+      const mat = (hasSmoothCap && c >= courses - 2) ? creamStone() : (c % 2 === 0 ? sandStone() : buffStone())
       mesh(parent, new T.CylinderGeometry(rTop * 0.72, rBot * 0.72, stepH * 1.04, 4), mat, 0, c * stepH + stepH * 0.5 - 3, 0).rotation.y = PI / 4
     }
   }
 
-  const buildEiffel = (parent, x, z, scale = 1, matIron = bronzeIron) => {
+  const buildEiffel = (parent, x, z, scale = 1, matIron = bronzeIron()) => {
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-      mesh(parent, new T.BoxGeometry(2.1 * scale, 2.4 * scale, 2.1 * scale), paleLimestone, x + sx * 5.8 * scale, 0.2 * scale, z + sz * 5.8 * scale)
+      mesh(parent, new T.BoxGeometry(2.1 * scale, 2.4 * scale, 2.1 * scale), paleLimestone(), x + sx * 5.8 * scale, 0.2 * scale, z + sz * 5.8 * scale)
       span(parent, matIron, x + sx * 5.8 * scale, 1.2 * scale, z + sz * 5.8 * scale, x + sx * 3.8 * scale, 7.6 * scale, z + sz * 3.8 * scale, 0.64 * scale)
       span(parent, matIron, x + sx * 3.8 * scale, 7.6 * scale, z + sz * 3.8 * scale, x + sx * 2.5 * scale, 13.5 * scale, z + sz * 2.5 * scale, 0.52 * scale)
       span(parent, matIron, x + sx * 2.5 * scale, 13.5 * scale, z + sz * 2.5 * scale, x + sx * 1.45 * scale, 22.5 * scale, z + sz * 1.45 * scale, 0.40 * scale)
@@ -529,65 +547,65 @@ export function earthOutposts(scene, t, { ground, clearance }) {
       box(parent, matIron, 0.7 * scale, 0.85 * scale, 6.4 * scale, x + side * 3.1 * scale, 10.6 * scale, z)
     }
     box(parent, matIron, 6.8 * scale, 1.5 * scale, 6.8 * scale, x, 13.4 * scale, z)
-    box(parent, goldGlow, 7.0 * scale, 0.26 * scale, 7.0 * scale, x, 13.5 * scale, z)
+    box(parent, goldGlow(), 7.0 * scale, 0.26 * scale, 7.0 * scale, x, 13.5 * scale, z)
     box(parent, matIron, 4.1 * scale, 1.25 * scale, 4.1 * scale, x, 22.4 * scale, z)
-    box(parent, goldGlow, 4.25 * scale, 0.2 * scale, 4.25 * scale, x, 22.5 * scale, z)
+    box(parent, goldGlow(), 4.25 * scale, 0.2 * scale, 4.25 * scale, x, 22.5 * scale, z)
     box(parent, matIron, 1.85 * scale, 1.15 * scale, 1.85 * scale, x, 36.8 * scale, z)
-    mesh(parent, new T.CylinderGeometry(0.16 * scale, 0.38 * scale, 5.2 * scale, 8), silver, x, 39.8 * scale, z)
-    mesh(parent, new T.SphereGeometry(0.55 * scale, 10, 8), goldGlow, x, 42.6 * scale, z)
+    mesh(parent, new T.CylinderGeometry(0.16 * scale, 0.38 * scale, 5.2 * scale, 8), silver(), x, 39.8 * scale, z)
+    mesh(parent, new T.SphereGeometry(0.55 * scale, 10, 8), goldGlow(), x, 42.6 * scale, z)
   }
 
   const buildTokyoTower = (parent, x, z, scale = 1) => {
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-      span(parent, gateRed, x + sx * 6.8 * scale, -2 * scale, z + sz * 6.8 * scale, x + sx * 3.8 * scale, 12 * scale, z + sz * 3.8 * scale, 0.52 * scale)
-      span(parent, roofWhite, x + sx * 3.8 * scale, 12 * scale, z + sz * 3.8 * scale, x + sx * 2.4 * scale, 22 * scale, z + sz * 2.4 * scale, 0.42 * scale)
-      span(parent, gateRed, x + sx * 2.4 * scale, 22 * scale, z + sz * 2.4 * scale, x + sx * 1.1 * scale, 34 * scale, z + sz * 1.1 * scale, 0.30 * scale)
+      span(parent, gateRed(), x + sx * 6.8 * scale, -2 * scale, z + sz * 6.8 * scale, x + sx * 3.8 * scale, 12 * scale, z + sz * 3.8 * scale, 0.52 * scale)
+      span(parent, roofWhite(), x + sx * 3.8 * scale, 12 * scale, z + sz * 3.8 * scale, x + sx * 2.4 * scale, 22 * scale, z + sz * 2.4 * scale, 0.42 * scale)
+      span(parent, gateRed(), x + sx * 2.4 * scale, 22 * scale, z + sz * 2.4 * scale, x + sx * 1.1 * scale, 34 * scale, z + sz * 1.1 * scale, 0.30 * scale)
     }
-    box(parent, gateRed, 6.2 * scale, 0.7 * scale, 6.2 * scale, x, 12 * scale, z)
-    box(parent, roofWhite, 5.8 * scale, 2.3 * scale, 5.8 * scale, x, 22 * scale, z)
-    box(parent, warmWhiteLight, 6.0 * scale, 0.42 * scale, 6.0 * scale, x, 22.1 * scale, z)
-    box(parent, gateRed, 3.0 * scale, 1.6 * scale, 3.0 * scale, x, 34.5 * scale, z)
-    mesh(parent, new T.CylinderGeometry(0.35 * scale, 0.75 * scale, 6 * scale, 6), roofWhite, x, 38 * scale, z)
-    mesh(parent, new T.CylinderGeometry(0.16 * scale, 0.35 * scale, 5 * scale, 6), gateRed, x, 43.5 * scale, z)
-    mesh(parent, new T.SphereGeometry(0.55 * scale, 8, 8), beaconRed, x, 46.2 * scale, z)
+    box(parent, gateRed(), 6.2 * scale, 0.7 * scale, 6.2 * scale, x, 12 * scale, z)
+    box(parent, roofWhite(), 5.8 * scale, 2.3 * scale, 5.8 * scale, x, 22 * scale, z)
+    box(parent, warmWhiteLight(), 6.0 * scale, 0.42 * scale, 6.0 * scale, x, 22.1 * scale, z)
+    box(parent, gateRed(), 3.0 * scale, 1.6 * scale, 3.0 * scale, x, 34.5 * scale, z)
+    mesh(parent, new T.CylinderGeometry(0.35 * scale, 0.75 * scale, 6 * scale, 6), roofWhite(), x, 38 * scale, z)
+    mesh(parent, new T.CylinderGeometry(0.16 * scale, 0.35 * scale, 5 * scale, 6), gateRed(), x, 43.5 * scale, z)
+    mesh(parent, new T.SphereGeometry(0.55 * scale, 8, 8), beaconRed(), x, 46.2 * scale, z)
   }
 
   const buildTokyoSkytree = (parent, x, z, scale = 1) => {
-    mesh(parent, new T.CylinderGeometry(16 * scale, 30 * scale, 32 * scale, 6), silver, x, 14 * scale, z)
-    mesh(parent, new T.CylinderGeometry(6.5 * scale, 15 * scale, 175 * scale, 12), skytreeWhite, x, 116 * scale, z)
+    mesh(parent, new T.CylinderGeometry(16 * scale, 30 * scale, 32 * scale, 6), silver(), x, 14 * scale, z)
+    mesh(parent, new T.CylinderGeometry(6.5 * scale, 15 * scale, 175 * scale, 12), skytreeWhite(), x, 116 * scale, z)
     // Authentic Tembo observation deck & Tembo Galleria with subtle cool-blue Iki light rings
-    mesh(parent, new T.CylinderGeometry(14.2 * scale, 15.6 * scale, 9.2 * scale, 18), silver, x, 150 * scale, z)
-    mesh(parent, new T.CylinderGeometry(14.8 * scale, 14.8 * scale, 1.8 * scale, 18), ikiBlueLight, x, 150 * scale, z)
-    mesh(parent, new T.CylinderGeometry(10.2 * scale, 11.2 * scale, 7.2 * scale, 18), silver, x, 184 * scale, z)
-    mesh(parent, new T.CylinderGeometry(10.7 * scale, 10.7 * scale, 1.4 * scale, 18), ikiBlueLight, x, 184 * scale, z)
-    mesh(parent, new T.CylinderGeometry(1.5 * scale, 4.5 * scale, 62 * scale, 10), silver, x, 232 * scale, z)
+    mesh(parent, new T.CylinderGeometry(14.2 * scale, 15.6 * scale, 9.2 * scale, 18), silver(), x, 150 * scale, z)
+    mesh(parent, new T.CylinderGeometry(14.8 * scale, 14.8 * scale, 1.8 * scale, 18), ikiBlueLight(), x, 150 * scale, z)
+    mesh(parent, new T.CylinderGeometry(10.2 * scale, 11.2 * scale, 7.2 * scale, 18), silver(), x, 184 * scale, z)
+    mesh(parent, new T.CylinderGeometry(10.7 * scale, 10.7 * scale, 1.4 * scale, 18), ikiBlueLight(), x, 184 * scale, z)
+    mesh(parent, new T.CylinderGeometry(1.5 * scale, 4.5 * scale, 62 * scale, 10), silver(), x, 232 * scale, z)
   }
 
-  const buildShinjukuTMG = (parent, x, z, scale = 1, wallMat = tokyoConcreteMat) => {
+  const buildShinjukuTMG = (parent, x, z, scale = 1, wallMat = tokyoConcreteMat()) => {
     uvBox(parent, wallMat, 18 * scale, 18 * scale, 11 * scale, x, 9 * scale, z, null, [1.5, 1.4])
     for (const side of [-4.9 * scale, 4.9 * scale]) {
       uvBox(parent, wallMat, 6.8 * scale, 28 * scale, 9.2 * scale, x + side, 32 * scale, z, null, [0.7, 2.1])
-      uvBox(parent, tokyoGlassMat || glassBlue, 4.8 * scale, 3.6 * scale, 8.6 * scale, x + side, 47.6 * scale, z, null, [0.5, 0.35])
-      box(parent, darkSteel, 1.8 * scale, 4.2 * scale, 8.8 * scale, x + side - 2.3 * scale, 47.9 * scale, z)
-      box(parent, darkSteel, 1.8 * scale, 4.2 * scale, 8.8 * scale, x + side + 2.3 * scale, 47.9 * scale, z)
+      uvBox(parent, tokyoGlassMat(), 4.8 * scale, 3.6 * scale, 8.6 * scale, x + side, 47.6 * scale, z, null, [0.5, 0.35])
+      box(parent, darkSteel(), 1.8 * scale, 4.2 * scale, 8.8 * scale, x + side - 2.3 * scale, 47.9 * scale, z)
+      box(parent, darkSteel(), 1.8 * scale, 4.2 * scale, 8.8 * scale, x + side + 2.3 * scale, 47.9 * scale, z)
     }
-    box(parent, silver, 4.2 * scale, 2.4 * scale, 6.4 * scale, x, 31 * scale, z)
+    box(parent, silver(), 4.2 * scale, 2.4 * scale, 6.4 * scale, x, 31 * scale, z)
   }
 
   const buildGoldenGateTower = (parent, x, z, scale = 1) => {
-    mesh(parent, new T.CylinderGeometry(3.0 * scale, 3.6 * scale, 8 * scale, 12), concrete, x, -3 * scale, z)
+    mesh(parent, new T.CylinderGeometry(3.0 * scale, 3.6 * scale, 8 * scale, 12), concrete(), x, -3 * scale, z)
     for (const side of [-4.4 * scale, 4.4 * scale]) {
-      box(parent, gateRed, 2.1 * scale, 15 * scale, 2.6 * scale, x + side, 7.5 * scale, z)
-      box(parent, gateRed, 1.7 * scale, 14 * scale, 2.1 * scale, x + side, 21.5 * scale, z)
-      box(parent, gateRed, 1.3 * scale, 11 * scale, 1.6 * scale, x + side, 33.5 * scale, z)
+      box(parent, gateRed(), 2.1 * scale, 15 * scale, 2.6 * scale, x + side, 7.5 * scale, z)
+      box(parent, gateRed(), 1.7 * scale, 14 * scale, 2.1 * scale, x + side, 21.5 * scale, z)
+      box(parent, gateRed(), 1.3 * scale, 11 * scale, 1.6 * scale, x + side, 33.5 * scale, z)
     }
-    for (const barY of [11, 20, 29, 37.5]) box(parent, gateRed, 9.8 * scale, 1.7 * scale, 1.9 * scale, x, barY * scale, z)
+    for (const barY of [11, 20, 29, 37.5]) box(parent, gateRed(), 9.8 * scale, 1.7 * scale, 1.9 * scale, x, barY * scale, z)
     for (const [y0, y1] of [[12, 19], [21, 28], [30, 37]]) {
-      span(parent, gateRed, x - 4.2 * scale, y0 * scale, z, x + 4.2 * scale, y1 * scale, z, 0.24 * scale)
-      span(parent, gateRed, x + 4.2 * scale, y0 * scale, z, x - 4.2 * scale, y1 * scale, z, 0.24 * scale)
+      span(parent, gateRed(), x - 4.2 * scale, y0 * scale, z, x + 4.2 * scale, y1 * scale, z, 0.24 * scale)
+      span(parent, gateRed(), x + 4.2 * scale, y0 * scale, z, x - 4.2 * scale, y1 * scale, z, 0.24 * scale)
     }
-    box(parent, gateRed, 2.4 * scale, 1.2 * scale, 32 * scale, x, 11.2 * scale, z)
-    box(parent, darkSteel, 6.2 * scale, 0.55 * scale, 32 * scale, x, 11.9 * scale, z)
+    box(parent, gateRed(), 2.4 * scale, 1.2 * scale, 32 * scale, x, 11.2 * scale, z)
+    box(parent, darkSteel(), 6.2 * scale, 0.55 * scale, 32 * scale, x, 11.9 * scale, z)
     for (const side of [-4.4 * scale, 4.4 * scale]) {
       const pts = []
       for (let k = -4; k <= 4; k++) {
@@ -595,60 +613,60 @@ export function earthOutposts(scene, t, { ground, clearance }) {
         const u = abs(k) / 4
         const cy = (39.2 - 19.5 * u * u) * scale
         pts.push([x + side, cy, z + dz])
-        if (k !== 0) span(parent, silver, x + side, cy, z + dz, x + side, 12.0 * scale, z + dz, 0.08 * scale)
+        if (k !== 0) span(parent, silver(), x + side, cy, z + dz, x + side, 12.0 * scale, z + dz, 0.08 * scale)
       }
-      cableCurve(parent, gateRed, pts, 0.24 * scale, 20)
+      cableCurve(parent, gateRed(), pts, 0.24 * scale, 20)
     }
   }
 
   const buildBrooklynBridgeTower = (parent, x, z, scale = 1) => {
     // Authentic Gothic double pointed-arch limestone tower + radiating diagonal stay-cable web
-    box(parent, paleLimestone, 12.8 * scale, 7.2 * scale, 5.2 * scale, x, 1.6 * scale, z)
-    for (const px of [-4.6 * scale, 0, 4.6 * scale]) box(parent, paleLimestone, 2.2 * scale, 26.5 * scale, 3.8 * scale, x + px, 17 * scale, z)
-    box(parent, paleLimestone, 12.4 * scale, 4.4 * scale, 4.1 * scale, x, 29.0 * scale, z)
-    box(parent, concrete, 13.0 * scale, 0.9 * scale, 4.5 * scale, x, 31.4 * scale, z)
+    box(parent, paleLimestone(), 12.8 * scale, 7.2 * scale, 5.2 * scale, x, 1.6 * scale, z)
+    for (const px of [-4.6 * scale, 0, 4.6 * scale]) box(parent, paleLimestone(), 2.2 * scale, 26.5 * scale, 3.8 * scale, x + px, 17 * scale, z)
+    box(parent, paleLimestone(), 12.4 * scale, 4.4 * scale, 4.1 * scale, x, 29.0 * scale, z)
+    box(parent, concrete(), 13.0 * scale, 0.9 * scale, 4.5 * scale, x, 31.4 * scale, z)
     for (const sx of [-2.3 * scale, 2.3 * scale]) {
-      mesh(parent, new T.TorusGeometry(2.1 * scale, 0.65 * scale, 6, 12, PI), paleLimestone, x + sx, 25.4 * scale, z)
+      mesh(parent, new T.TorusGeometry(2.1 * scale, 0.65 * scale, 6, 12, PI), paleLimestone(), x + sx, 25.4 * scale, z)
     }
-    box(parent, darkSteel, 12.8 * scale, 1.15 * scale, 38 * scale, x, 12.6 * scale, z)
+    box(parent, darkSteel(), 12.8 * scale, 1.15 * scale, 38 * scale, x, 12.6 * scale, z)
     for (const side of [-4.6 * scale, 4.6 * scale]) {
-      cableCurve(parent, silver, [[x + side, 19 * scale, z - 18 * scale], [x + side, 31.0 * scale, z], [x + side, 19 * scale, z + 18 * scale]], 0.22 * scale, 16)
+      cableCurve(parent, silver(), [[x + side, 19 * scale, z - 18 * scale], [x + side, 31.0 * scale, z], [x + side, 19 * scale, z + 18 * scale]], 0.22 * scale, 16)
       // Radiating diagonal stay cables characteristic of Brooklyn Bridge
       for (const dz of [-16, -12, -8, -4, 4, 8, 12, 16]) {
-        span(parent, silver, x + side, 29.5 * scale, z, x + side, 13.0 * scale, z + dz * scale, 0.08 * scale)
+        span(parent, silver(), x + side, 29.5 * scale, z, x + side, 13.0 * scale, z + dz * scale, 0.08 * scale)
       }
     }
   }
 
-  const buildEmpireState = (parent, x, z, scale = 1, wallMat = nycLimestoneMat || paleLimestone) => {
+  const buildEmpireState = (parent, x, z, scale = 1, wallMat = nycLimestoneMat()) => {
     uvBox(parent, wallMat, 15 * scale, 7 * scale, 13 * scale, x, 3.5 * scale, z, [0, 0, 1, 0.22])
     uvBox(parent, wallMat, 11 * scale, 26 * scale, 10 * scale, x, 20 * scale, z, null, [1.0, 2.2])
     uvBox(parent, wallMat, 8.2 * scale, 10 * scale, 7.6 * scale, x, 38 * scale, z, null, [0.75, 0.85])
     uvBox(parent, wallMat, 5.4 * scale, 6 * scale, 5.2 * scale, x, 46 * scale, z, null, [0.55, 0.55])
-    mesh(parent, new T.CylinderGeometry(1.1 * scale, 2.2 * scale, 7 * scale, 12), silver, x, 52.5 * scale, z)
-    mesh(parent, new T.CylinderGeometry(1.28 * scale, 1.28 * scale, 0.9 * scale, 12), warmWhiteLight, x, 55.4 * scale, z)
-    mesh(parent, new T.CylinderGeometry(0.18 * scale, 0.55 * scale, 8.5 * scale, 8), silver, x, 59.5 * scale, z)
+    mesh(parent, new T.CylinderGeometry(1.1 * scale, 2.2 * scale, 7 * scale, 12), silver(), x, 52.5 * scale, z)
+    mesh(parent, new T.CylinderGeometry(1.28 * scale, 1.28 * scale, 0.9 * scale, 12), warmWhiteLight(), x, 55.4 * scale, z)
+    mesh(parent, new T.CylinderGeometry(0.18 * scale, 0.55 * scale, 8.5 * scale, 8), silver(), x, 59.5 * scale, z)
   }
 
   const buildOneWTC = (parent, x, z, scale = 1) => {
-    box(parent, darkStone, 11 * scale, 7 * scale, 11 * scale, x, 3.5 * scale, z)
-    mesh(parent, new T.CylinderGeometry(4.6 * scale, 7.4 * scale, 46 * scale, 8), nycGlassMat || glassBlue, x, 30 * scale, z).rotation.y = PI / 8
-    mesh(parent, new T.CylinderGeometry(4.8 * scale, 4.8 * scale, 0.85 * scale, 16), silver, x, 53.3 * scale, z)
-    mesh(parent, new T.CylinderGeometry(2.6 * scale, 3.4 * scale, 2.2 * scale, 12), silver, x, 54.6 * scale, z)
-    mesh(parent, new T.CylinderGeometry(0.16 * scale, 0.48 * scale, 14 * scale, 8), silver, x, 62.5 * scale, z)
+    box(parent, darkStone(), 11 * scale, 7 * scale, 11 * scale, x, 3.5 * scale, z)
+    mesh(parent, new T.CylinderGeometry(4.6 * scale, 7.4 * scale, 46 * scale, 8), nycGlassMat(), x, 30 * scale, z).rotation.y = PI / 8
+    mesh(parent, new T.CylinderGeometry(4.8 * scale, 4.8 * scale, 0.85 * scale, 16), silver(), x, 53.3 * scale, z)
+    mesh(parent, new T.CylinderGeometry(2.6 * scale, 3.4 * scale, 2.2 * scale, 12), silver(), x, 54.6 * scale, z)
+    mesh(parent, new T.CylinderGeometry(0.16 * scale, 0.48 * scale, 14 * scale, 8), silver(), x, 62.5 * scale, z)
   }
 
-  const buildChrysler = (parent, x, z, scale = 1, wallMat = nycLimestoneMat || paleLimestone) => {
+  const buildChrysler = (parent, x, z, scale = 1, wallMat = nycLimestoneMat()) => {
     uvBox(parent, wallMat, 12 * scale, 7 * scale, 12 * scale, x, 3.5 * scale, z, [0, 0, 1, 0.22])
     uvBox(parent, wallMat, 9.2 * scale, 28 * scale, 9.2 * scale, x, 21 * scale, z, null, [0.9, 2.4])
     for (let tier = 0; tier < 5; tier++) {
       const r = (4.6 - tier * 0.78) * scale
       const cy = (36.2 + tier * 2.1) * scale
-      const arch = mesh(parent, new T.CylinderGeometry(r * 0.82, r, 2.3 * scale, 12), silver, x, cy, z)
+      const arch = mesh(parent, new T.CylinderGeometry(r * 0.82, r, 2.3 * scale, 12), silver(), x, cy, z)
       arch.rotation.y = PI / 4
-      if (tier % 2 === 0) mesh(parent, new T.CylinderGeometry(r * 1.02, r * 1.02, 0.24 * scale, 12), winWarm, x, cy + 0.5 * scale, z)
+      if (tier % 2 === 0) mesh(parent, new T.CylinderGeometry(r * 1.02, r * 1.02, 0.24 * scale, 12), winWarm(), x, cy + 0.5 * scale, z)
     }
-    mesh(parent, new T.CylinderGeometry(0.12 * scale, 0.6 * scale, 10 * scale, 8), silver, x, 50.5 * scale, z)
+    mesh(parent, new T.CylinderGeometry(0.12 * scale, 0.6 * scale, 10 * scale, 8), silver(), x, 50.5 * scale, z)
   }
 
   // Roadside Outposts
@@ -677,61 +695,58 @@ export function earthOutposts(scene, t, { ground, clearance }) {
         buildGoldenGateTower(g, 0, 0, 0.96)
       } else if (j % 3 === 1) {
         // Ferry Building colonnade + slender illuminated clock tower
-        box(g, creamStone, 22, 6.2, 6.8, 0, 3.1, 0)
-        for (let cx = -9; cx <= 9; cx += 3) box(g, darkStone, 1.4, 3.6, 0.5, cx, 2.2, 3.45)
-        box(g, creamStone, 4.4, 24, 4.4, 0, 14, 0)
-        box(g, creamStone, 4.9, 1.0, 4.9, 0, 26, 0)
-        mesh(g, new T.CylinderGeometry(1.4, 1.4, 0.35, 16), warmWhiteLight, 0, 21.5, 2.25).rotation.x = PI / 2
-        mesh(g, new T.CylinderGeometry(1.4, 1.4, 0.35, 16), warmWhiteLight, 0, 21.5, -2.25).rotation.x = PI / 2
-        mesh(g, new T.CylinderGeometry(0.6, 1.5, 4.5, 8), roofWhite, 0, 28.5, 0)
-        mesh(g, new T.CylinderGeometry(0.12, 0.25, 4.0, 6), silver, 0, 32.5, 0)
+        box(g, creamStone(), 22, 6.2, 6.8, 0, 3.1, 0)
+        for (let cx = -9; cx <= 9; cx += 3) box(g, darkStone(), 1.4, 3.6, 0.5, cx, 2.2, 3.45)
+        box(g, creamStone(), 4.4, 24, 4.4, 0, 14, 0)
+        box(g, creamStone(), 4.9, 1.0, 4.9, 0, 26, 0)
+        mesh(g, new T.CylinderGeometry(1.4, 1.4, 0.35, 16), warmWhiteLight(), 0, 21.5, 2.25).rotation.x = PI / 2
+        mesh(g, new T.CylinderGeometry(1.4, 1.4, 0.35, 16), warmWhiteLight(), 0, 21.5, -2.25).rotation.x = PI / 2
+        mesh(g, new T.CylinderGeometry(0.6, 1.5, 4.5, 8), roofWhite(), 0, 28.5, 0)
+        mesh(g, new T.CylinderGeometry(0.12, 0.25, 4.0, 6), silver(), 0, 32.5, 0)
       } else if (j % 3 === 2) {
         // Palace of Fine Arts neoclassical rotunda
         for (let a = 0; a < 8; a++) {
           const ang = a * PI / 4
-          mesh(g, new T.CylinderGeometry(0.62, 0.72, 11, 10), creamStone, cos(ang) * 6.5, 5.5, sin(ang) * 6.5)
+          mesh(g, new T.CylinderGeometry(0.62, 0.72, 11, 10), creamStone(), cos(ang) * 6.5, 5.5, sin(ang) * 6.5)
         }
-        mesh(g, new T.CylinderGeometry(7.6, 7.6, 1.8, 18), creamStone, 0, 11.4, 0)
-        mesh(g, new T.SphereGeometry(6.8, 18, 10, 0, PI * 2, 0, PI * 0.5), terracotta, 0, 12.2, 0).scale.y = 0.85
+        mesh(g, new T.CylinderGeometry(7.6, 7.6, 1.8, 18), creamStone(), 0, 11.4, 0)
+        mesh(g, new T.SphereGeometry(6.8, 18, 10, 0, PI * 2, 0, PI * 0.5), terracotta(), 0, 12.2, 0).scale.y = 0.85
       } else {
-        // Victorian Painted Ladies pair
+        // Victorian Painted Ladies pair (hoisted shared 4-color pool)
         const colors = [0x4c8cb8, 0xd46a4e, 0xe8c474, 0x709e7a]
         for (const offset of [-5.2, 5.2]) {
-          const houseMat = metal(colors[(j + (offset > 0 ? 1 : 0)) % 4], 0.08, 0.72)
-          box(g, concrete, 8.6, 1.4, 7.6, offset, -0.3, 0)
+          const cIdx = (j + (offset > 0 ? 1 : 0)) % 4
+          const houseMat = getMat(`sfHouse_${cIdx}`, () => metal(colors[cIdx], 0.08, 0.72))
+          box(g, concrete(), 8.6, 1.4, 7.6, offset, -0.3, 0)
           box(g, houseMat, 8.2, 9.2, 7.2, offset, 5.0, 0)
           box(g, houseMat, 3.6, 7.4, 1.6, offset, 5.2, 4.1)
-          box(g, roofWhite, 8.6, 0.6, 7.8, offset, 9.8, 0)
-          const gable = mesh(g, new T.ConeGeometry(5.9, 4.2, 4), slateRoof, offset, 12.1, 0)
+          box(g, roofWhite(), 8.6, 0.6, 7.8, offset, 9.8, 0)
+          const gable = mesh(g, new T.ConeGeometry(5.9, 4.2, 4), slateRoof(), offset, 12.1, 0)
           gable.rotation.y = PI / 4
-          for (const wx of [-2.4, 0, 2.4]) box(g, winWarm, 1.0, 1.8, 0.2, offset + wx, 6.2, wx === 0 ? 4.95 : 3.7)
+          for (const wx of [-2.4, 0, 2.4]) box(g, winWarm(), 1.0, 1.8, 0.2, offset + wx, 6.2, wx === 0 ? 4.95 : 3.7)
         }
       }
       g.position.set(x, h, z)
       g.rotation.y = -p.yaw
     } else if (t.id === 1) {
-      // Grand Canyon: Stratified red-rock buttes, natural arches, NPS Desert View Watchtower
+      // Grand Canyon: Uniquely sculpted stratified red-rock buttes, natural arches, NPS Desert View Watchtower
       if (j % 3 === 0) {
-        mesh(g, new T.CylinderGeometry(11.5, 16.5, 8, 9), darkRedRock, 0, 1.5, 0)
-        mesh(g, new T.CylinderGeometry(9.2, 11.4, 6.5, 8), canyonRock, 0, 8.5, 0)
-        mesh(g, new T.CylinderGeometry(6.8, 9.0, 5.5, 8), ochreStone, 0, 14.5, 0)
-        mesh(g, new T.CylinderGeometry(4.8, 6.5, 4.5, 7), buffStone, 0, 19.5, 0)
-        mesh(g, new T.CylinderGeometry(3.8, 4.5, 2.8, 7), canyonRock, 0, 23.0, 0)
+        mesh(g, sculptMountainGeo(10 + j * 3, { radius: 15 + (j % 3) * 3, height: 24 + (j % 4) * 5, style: 'mesa', widthScale: 1.0 + (j % 2) * 0.25, depthScale: 0.9 }), vertexMat(0.92, 0.04), 0, -2, 0)
       } else if (j % 3 === 1) {
-        mesh(g, new T.CylinderGeometry(2.6, 4.4, 17, 7), darkRedRock, -7.5, 5.5, 0)
-        mesh(g, new T.CylinderGeometry(2.6, 4.4, 17, 7), darkRedRock, 7.5, 5.5, 0)
-        const arch = mesh(g, new T.TorusGeometry(7.5, 2.1, 8, 16, PI), canyonRock, 0, 13.5, 0)
+        mesh(g, new T.CylinderGeometry(2.6, 4.4, 17, 7), darkRedRock(), -7.5, 5.5, 0)
+        mesh(g, new T.CylinderGeometry(2.6, 4.4, 17, 7), darkRedRock(), 7.5, 5.5, 0)
+        const arch = mesh(g, new T.TorusGeometry(7.5, 2.1, 8, 16, PI), canyonRock(), 0, 13.5, 0)
         arch.scale.set(1, 1.1, 1.3)
-        box(g, sandStone, 15.5, 2.4, 4.2, 0, 22.0, 0)
+        box(g, sandStone(), 15.5, 2.4, 4.2, 0, 22.0, 0)
       } else {
         // Mary Colter's Desert View Watchtower
-        mesh(g, new T.CylinderGeometry(3.2, 4.8, 19, 10), canyonRock, 0, 8.5, 0)
-        mesh(g, new T.CylinderGeometry(3.8, 3.4, 2.2, 10), buffStone, 0, 18.8, 0)
+        mesh(g, new T.CylinderGeometry(3.2, 4.8, 19, 10), canyonRock(), 0, 8.5, 0)
+        mesh(g, new T.CylinderGeometry(3.8, 3.4, 2.2, 10), buffStone(), 0, 18.8, 0)
         for (let wx = 0; wx < 4; wx++) {
           const ang = wx * PI / 2
-          box(g, darkStone, 0.9, 1.3, 0.4, cos(ang) * 3.55, 18.8, sin(ang) * 3.55).rotation.y = -ang + PI / 2
+          box(g, darkStone(), 0.9, 1.3, 0.4, cos(ang) * 3.55, 18.8, sin(ang) * 3.55).rotation.y = -ang + PI / 2
         }
-        mesh(g, new T.CylinderGeometry(3.0, 3.6, 1.4, 10), darkRedRock, 0, 20.6, 0)
+        mesh(g, new T.CylinderGeometry(3.0, 3.6, 1.4, 10), darkRedRock(), 0, 20.6, 0)
       }
       g.position.set(x, h, z)
     } else if (t.id === 2) {
@@ -739,22 +754,22 @@ export function earthOutposts(scene, t, { ground, clearance }) {
       if (j % 4 === 0) {
         buildTokyoTower(g, 0, 0, 0.96)
       } else if (j % 4 === 1) {
-        buildShinjukuTMG(g, 0, 0, 0.9, tokyoConcreteMat)
+        buildShinjukuTMG(g, 0, 0, 0.9, tokyoConcreteMat())
       } else if (j % 4 === 2) {
         // Mode Gakuen Cocoon Tower with diagonal white structural lattice ribs
-        box(g, darkStone, 12, 4, 10, 0, 2, 0)
-        mesh(g, new T.CylinderGeometry(4.2, 5.8, 36, 14), tokyoGlassMat, 0, 22, 0)
-        mesh(g, new T.CylinderGeometry(1.6, 4.2, 8, 14), tokyoGlassMat, 0, 44, 0)
+        box(g, darkStone(), 12, 4, 10, 0, 2, 0)
+        mesh(g, new T.CylinderGeometry(4.2, 5.8, 36, 14), tokyoGlassMat(), 0, 22, 0)
+        mesh(g, new T.CylinderGeometry(1.6, 4.2, 8, 14), tokyoGlassMat(), 0, 44, 0)
         for (let a = 0; a < 6; a++) {
           const ang = a * PI / 3
-          span(g, skytreeWhite, cos(ang) * 5.9, 4, sin(ang) * 5.9, cos(ang + 1.0) * 4.3, 40, sin(ang + 1.0) * 4.3, 0.24)
-          span(g, skytreeWhite, cos(ang) * 5.9, 4, sin(ang) * 5.9, cos(ang - 1.0) * 4.3, 40, sin(ang - 1.0) * 4.3, 0.24)
+          span(g, skytreeWhite(), cos(ang) * 5.9, 4, sin(ang) * 5.9, cos(ang + 1.0) * 4.3, 40, sin(ang + 1.0) * 4.3, 0.24)
+          span(g, skytreeWhite(), cos(ang) * 5.9, 4, sin(ang) * 5.9, cos(ang - 1.0) * 4.3, 40, sin(ang - 1.0) * 4.3, 0.24)
         }
       } else {
         const bh = 32 + (j % 3) * 8
-        uvBox(g, tokyoDarkMat, 12, bh, 11, 0, bh * 0.5, 0, null, [1.1, bh / 14])
-        box(g, darkSteel, 8.2, 3.6, 7.6, 0, bh + 1.8, 0)
-        mesh(g, new T.CylinderGeometry(0.16, 0.3, 6, 6), silver, -2.5, bh + 6.5, 0)
+        uvBox(g, tokyoDarkMat(), 12, bh, 11, 0, bh * 0.5, 0, null, [1.1, bh / 14])
+        box(g, darkSteel(), 8.2, 3.6, 7.6, 0, bh + 1.8, 0)
+        mesh(g, new T.CylinderGeometry(0.16, 0.3, 6, 6), silver(), -2.5, bh + 6.5, 0)
       }
       g.position.set(x, h, z)
       g.rotation.y = -p.yaw
@@ -764,56 +779,56 @@ export function earthOutposts(scene, t, { ground, clearance }) {
         buildSteppedPyramid(g, 20 + (j % 3) * 5, 9, j % 2 === 0)
       } else if (j % 3 === 1) {
         // Great Sphinx
-        box(g, sandStone, 9, 2.2, 22, 0, 0.1, 0)
-        box(g, sandStone, 6.4, 5.4, 13.5, 0, 3.8, -1.5)
-        box(g, sandStone, 1.8, 2.1, 8.2, -2.2, 2.0, 7.4)
-        box(g, sandStone, 1.8, 2.1, 8.2, 2.2, 2.0, 7.4)
-        mesh(g, new T.CylinderGeometry(2.1, 2.7, 5.0, 8), sandStone, 0, 8.3, 3.5)
-        box(g, buffStone, 6.4, 3.9, 2.2, 0, 8.5, 3.2)
-        box(g, goldMat, 0.55, 1.15, 0.65, 0, 10.7, 5.2)
+        box(g, sandStone(), 9, 2.2, 22, 0, 0.1, 0)
+        box(g, sandStone(), 6.4, 5.4, 13.5, 0, 3.8, -1.5)
+        box(g, sandStone(), 1.8, 2.1, 8.2, -2.2, 2.0, 7.4)
+        box(g, sandStone(), 1.8, 2.1, 8.2, 2.2, 2.0, 7.4)
+        mesh(g, new T.CylinderGeometry(2.1, 2.7, 5.0, 8), sandStone(), 0, 8.3, 3.5)
+        box(g, buffStone(), 6.4, 3.9, 2.2, 0, 8.5, 3.2)
+        box(g, goldMat(), 0.55, 1.15, 0.65, 0, 10.7, 5.2)
       } else {
         // Sandstone temple pylons + gilded obelisk pair
         for (const [ox, oz, oh] of [[0, 0, 22], [7.5, -4, 18]]) {
-          box(g, darkStone, 3.6, 2.4, 3.6, ox, -0.5, oz)
-          mesh(g, new T.CylinderGeometry(0.75, 1.35, oh, 4), sandStone, ox, oh * 0.5 + 0.6, oz).rotation.y = PI / 4
-          mesh(g, new T.ConeGeometry(0.95, 2.2, 4), goldMat, ox, oh + 1.6, oz).rotation.y = PI / 4
+          box(g, darkStone(), 3.6, 2.4, 3.6, ox, -0.5, oz)
+          mesh(g, new T.CylinderGeometry(0.75, 1.35, oh, 4), sandStone(), ox, oh * 0.5 + 0.6, oz).rotation.y = PI / 4
+          mesh(g, new T.ConeGeometry(0.95, 2.2, 4), goldMat(), ox, oh + 1.6, oz).rotation.y = PI / 4
         }
       }
       g.position.set(x, h, z)
     } else if (t.id === 4) {
       // Swiss Alps: Chalets with overhanging eaves & red/white Swiss flag, alpine gondola pylons
       if (j % 3 === 0) {
-        box(g, darkStone, 11.4, 2.6, 9.4, 0, 0.2, 0)
-        box(g, timber, 10.6, 5.2, 8.6, 0, 4.1, 0)
-        box(g, timber, 12.6, 0.45, 10.6, 0, 4.2, 0)
-        for (const bx of [-5.2, -2.6, 0, 2.6, 5.2]) box(g, timber, 0.35, 1.1, 0.35, bx, 4.8, 5.0)
-        box(g, roofWhite, 13.8, 0.9, 7.0, 0, 8.2, -2.5).rotation.x = -0.46
-        box(g, roofWhite, 13.8, 0.9, 7.0, 0, 8.2, 2.5).rotation.x = 0.46
-        box(g, darkStone, 1.4, 4.4, 1.4, 3.4, 9.4, -1.2)
-        for (const wx of [-2.8, 0, 2.8]) box(g, winWarm, 1.4, 1.6, 0.2, wx, 5.2, 4.4)
+        box(g, darkStone(), 11.4, 2.6, 9.4, 0, 0.2, 0)
+        box(g, timber(), 10.6, 5.2, 8.6, 0, 4.1, 0)
+        box(g, timber(), 12.6, 0.45, 10.6, 0, 4.2, 0)
+        for (const bx of [-5.2, -2.6, 0, 2.6, 5.2]) box(g, timber(), 0.35, 1.1, 0.35, bx, 4.8, 5.0)
+        box(g, roofWhite(), 13.8, 0.9, 7.0, 0, 8.2, -2.5).rotation.x = -0.46
+        box(g, roofWhite(), 13.8, 0.9, 7.0, 0, 8.2, 2.5).rotation.x = 0.46
+        box(g, darkStone(), 1.4, 4.4, 1.4, 3.4, 9.4, -1.2)
+        for (const wx of [-2.8, 0, 2.8]) box(g, winWarm(), 1.4, 1.6, 0.2, wx, 5.2, 4.4)
         // Small Swiss flag pole beside chalet
-        mesh(g, new T.CylinderGeometry(0.08, 0.1, 7.5, 6), silver, -7.2, 3.5, 3.2)
-        box(g, roofRed, 1.8, 1.5, 0.08, -6.3, 6.4, 3.2)
-        box(g, roofWhite, 0.9, 0.26, 0.12, -6.3, 6.4, 3.2)
-        box(g, roofWhite, 0.26, 0.9, 0.12, -6.3, 6.4, 3.2)
+        mesh(g, new T.CylinderGeometry(0.08, 0.1, 7.5, 6), silver(), -7.2, 3.5, 3.2)
+        box(g, roofRed(), 1.8, 1.5, 0.08, -6.3, 6.4, 3.2)
+        box(g, roofWhite(), 0.9, 0.26, 0.12, -6.3, 6.4, 3.2)
+        box(g, roofWhite(), 0.26, 0.9, 0.12, -6.3, 6.4, 3.2)
       } else if (j % 3 === 1) {
         // Alpine gondola / cable car support pylon
-        box(g, darkStone, 3.8, 2.2, 3.8, 0, 0.2, 0)
-        span(g, darkSteel, -1.4, 1.2, -1.4, -0.4, 19, -0.4, 0.24)
-        span(g, darkSteel, 1.4, 1.2, -1.4, 0.4, 19, -0.4, 0.24)
-        span(g, darkSteel, -1.4, 1.2, 1.4, -0.4, 19, 0.4, 0.24)
-        span(g, darkSteel, 1.4, 1.2, 1.4, 0.4, 19, 0.4, 0.24)
-        box(g, darkSteel, 8.2, 0.65, 0.85, 0, 19, 0)
+        box(g, darkStone(), 3.8, 2.2, 3.8, 0, 0.2, 0)
+        span(g, darkSteel(), -1.4, 1.2, -1.4, -0.4, 19, -0.4, 0.24)
+        span(g, darkSteel(), 1.4, 1.2, -1.4, 0.4, 19, -0.4, 0.24)
+        span(g, darkSteel(), -1.4, 1.2, 1.4, -0.4, 19, 0.4, 0.24)
+        span(g, darkSteel(), 1.4, 1.2, 1.4, 0.4, 19, 0.4, 0.24)
+        box(g, darkSteel(), 8.2, 0.65, 0.85, 0, 19, 0)
         // Gondola cabin hanging on side
-        box(g, roofRed, 2.2, 2.0, 2.2, 3.6, 15.2, 0)
-        box(g, winWarm, 2.28, 0.8, 1.6, 3.6, 15.5, 0)
-        span(g, silver, 3.6, 18.8, 0, 3.6, 16.2, 0, 0.09)
+        box(g, roofRed(), 2.2, 2.0, 2.2, 3.6, 15.2, 0)
+        box(g, winWarm(), 2.28, 0.8, 1.6, 3.6, 15.5, 0)
+        span(g, silver(), 3.6, 18.8, 0, 3.6, 16.2, 0, 0.09)
       } else {
         for (let k = -1; k <= 1; k++) {
-          mesh(g, new T.CylinderGeometry(0.48, 0.82, 6, 8), timber, k * 5.2, 1, 0)
-          mesh(g, new T.ConeGeometry(3.6, 6.5, 8), foliage, k * 5.2, 6.2, 0)
-          mesh(g, new T.ConeGeometry(2.9, 5.8, 8), foliage, k * 5.2, 9.2, 0)
-          mesh(g, new T.ConeGeometry(2.0, 4.8, 8), roofWhite, k * 5.2, 12.0, 0)
+          mesh(g, new T.CylinderGeometry(0.48, 0.82, 6, 8), timber(), k * 5.2, 1, 0)
+          mesh(g, new T.ConeGeometry(3.6, 6.5, 8), foliage(), k * 5.2, 6.2, 0)
+          mesh(g, new T.ConeGeometry(2.9, 5.8, 8), foliage(), k * 5.2, 9.2, 0)
+          mesh(g, new T.ConeGeometry(2.0, 4.8, 8), roofWhite(), k * 5.2, 12.0, 0)
         }
       }
       g.position.set(x, h, z)
@@ -821,70 +836,70 @@ export function earthOutposts(scene, t, { ground, clearance }) {
     } else if (t.id === 5) {
       // Paris Champs: Eiffel Tower, Arc de Triomphe, Haussmann corner rotunda, Notre-Dame, Louvre Pyramid
       if (j % 4 === 0) {
-        buildEiffel(g, 0, 0, 1.0, bronzeIron)
+        buildEiffel(g, 0, 0, 1.0, bronzeIron())
       } else if (j % 4 === 1) {
-        box(g, paleLimestone, 5.0, 15.5, 7.6, -5.4, 6.5, 0)
-        box(g, paleLimestone, 5.0, 15.5, 7.6, 5.4, 6.5, 0)
-        const vault = mesh(g, new T.TorusGeometry(3.2, 1.6, 8, 16, PI), paleLimestone, 0, 11.2, 0)
+        box(g, paleLimestone(), 5.0, 15.5, 7.6, -5.4, 6.5, 0)
+        box(g, paleLimestone(), 5.0, 15.5, 7.6, 5.4, 6.5, 0)
+        const vault = mesh(g, new T.TorusGeometry(3.2, 1.6, 8, 16, PI), paleLimestone(), 0, 11.2, 0)
         vault.scale.set(1, 1.25, 2.4)
-        box(g, paleLimestone, 16.4, 5.2, 8.0, 0, 16.8, 0)
-        box(g, buffStone, 17.2, 0.9, 8.6, 0, 14.2, 0)
-        box(g, buffStone, 17.0, 1.1, 8.4, 0, 19.6, 0)
+        box(g, paleLimestone(), 16.4, 5.2, 8.0, 0, 16.8, 0)
+        box(g, buffStone(), 17.2, 0.9, 8.6, 0, 14.2, 0)
+        box(g, buffStone(), 17.0, 1.1, 8.4, 0, 19.6, 0)
       } else if (j % 4 === 2) {
-        uvBox(g, parisOchreMat, 16, 13, 11, 0, 6.5, 0, [0, 0, 1, 0.73])
-        box(g, paleLimestone, 16.6, 0.7, 11.6, 0, 13.3, 0)
-        const mansard = mesh(g, new T.CylinderGeometry(0.76, 1.0, 3.8, 4), slateRoof, 0, 15.5, 0)
+        uvBox(g, parisOchreMat(), 16, 13, 11, 0, 6.5, 0, [0, 0, 1, 0.73])
+        box(g, paleLimestone(), 16.6, 0.7, 11.6, 0, 13.3, 0)
+        const mansard = mesh(g, new T.CylinderGeometry(0.76, 1.0, 3.8, 4), slateRoof(), 0, 15.5, 0)
         mansard.rotation.y = PI / 4
         mansard.scale.set(16.1 / Math.SQRT2, 1, 11.1 / Math.SQRT2)
       } else if (j % 8 === 3) {
         for (const side of [-4.2, 4.2]) {
-          box(g, paleLimestone, 4.6, 20, 5.4, side, 8.8, 0)
-          box(g, buffStone, 5.0, 0.8, 5.8, side, 19.0, 0)
+          box(g, paleLimestone(), 4.6, 20, 5.4, side, 8.8, 0)
+          box(g, buffStone(), 5.0, 0.8, 5.8, side, 19.0, 0)
         }
-        box(g, paleLimestone, 5.2, 13, 4.8, 0, 5.5, 0)
-        mesh(g, new T.CylinderGeometry(1.75, 1.75, 0.5, 16), goldGlow, 0, 9.6, 2.45).rotation.x = PI / 2
-        mesh(g, new T.ConeGeometry(0.65, 10.5, 6), slateRoof, 0, 20.8, -1.2)
+        box(g, paleLimestone(), 5.2, 13, 4.8, 0, 5.5, 0)
+        mesh(g, new T.CylinderGeometry(1.75, 1.75, 0.5, 16), goldGlow(), 0, 9.6, 2.45).rotation.x = PI / 2
+        mesh(g, new T.ConeGeometry(0.65, 10.5, 6), slateRoof(), 0, 20.8, -1.2)
       } else {
-        box(g, paleLimestone, 20, 2.0, 20, 0, -0.5, 0)
-        mesh(g, new T.ConeGeometry(10.5, 10.5, 4), louvreGlass, 0, 5.5, 0).rotation.y = PI / 4
-        box(g, buffStone, 5.5, 7.5, 14, -12, 3.2, 0)
+        box(g, paleLimestone(), 20, 2.0, 20, 0, -0.5, 0)
+        mesh(g, new T.ConeGeometry(10.5, 10.5, 4), louvreGlass(), 0, 5.5, 0).rotation.y = PI / 4
+        box(g, buffStone(), 5.5, 7.5, 14, -12, 3.2, 0)
       }
       g.position.set(x, h, z)
       g.rotation.y = -p.yaw
     } else if (t.id === 6) {
       // New York Skyline: Empire State, One WTC, Chrysler, Brooklyn Bridge, Flatiron wedge
       if (j % 5 === 0) {
-        buildEmpireState(g, 0, 0, 0.88, nycLimestoneMat)
+        buildEmpireState(g, 0, 0, 0.88, nycLimestoneMat())
       } else if (j % 5 === 1) {
         buildOneWTC(g, 0, 0, 0.90)
       } else if (j % 5 === 2) {
-        buildChrysler(g, 0, 0, 0.90, nycLimestoneMat)
+        buildChrysler(g, 0, 0, 0.90, nycLimestoneMat())
       } else if (j % 5 === 3) {
         buildBrooklynBridgeTower(g, 0, 0, 0.95)
       } else {
         // Iconic triangular Flatiron Building wedge
-        const tri = mesh(g, new T.CylinderGeometry(6.8, 7.2, 32, 3), nycLimestoneMat, 0, 16, 0)
+        const tri = mesh(g, new T.CylinderGeometry(6.8, 7.2, 32, 3), nycLimestoneMat(), 0, 16, 0)
         tri.scale.set(0.68, 1, 1.48)
-        const cap = mesh(g, new T.CylinderGeometry(7.2, 7.2, 1.2, 3), creamStone, 0, 32.6, 0)
+        const cap = mesh(g, new T.CylinderGeometry(7.2, 7.2, 1.2, 3), creamStone(), 0, 32.6, 0)
         cap.scale.set(0.68, 1, 1.48)
       }
       g.position.set(x, h, z)
       g.rotation.y = -p.yaw
     } else if (t.id === 7) {
       if (j % 3 === 0) {
-        mesh(g, halfDomeGeo(14.5, 48), granite, 0, -4, 0).rotation.y = (j % 2) * 0.6 - 0.3
+        mesh(g, halfDomeGeo(14.5, 48), granite(), 0, -4, 0).rotation.y = (j % 2) * 0.6 - 0.3
       } else if (j % 3 === 1) {
-        mesh(g, new T.CylinderGeometry(10.5, 13.5, 50, 7), granite, 0, 21, 0)
-        box(g, waterGlow, 2.5, 24, 1.4, 0, 33, 10.6)
-        box(g, granite, 6.2, 2.4, 4.2, 0, 20.5, 10.2)
-        box(g, waterGlow, 2.9, 22, 1.5, 0, 9.5, 11.4)
-        mesh(g, new T.CylinderGeometry(5.8, 6.6, 0.8, 14), waterGlow, 0, -1.2, 12.2)
-        mesh(g, new T.SphereGeometry(4.8, 10, 8), waterMist, 0, 0.8, 12.5).scale.set(1.4, 0.6, 1.2)
+        mesh(g, new T.CylinderGeometry(10.5, 13.5, 50, 7), granite(), 0, 21, 0)
+        box(g, waterGlow(), 2.5, 24, 1.4, 0, 33, 10.6)
+        box(g, granite(), 6.2, 2.4, 4.2, 0, 20.5, 10.2)
+        box(g, waterGlow(), 2.9, 22, 1.5, 0, 9.5, 11.4)
+        mesh(g, new T.CylinderGeometry(5.8, 6.6, 0.8, 14), waterGlow(), 0, -1.2, 12.2)
+        mesh(g, new T.SphereGeometry(4.8, 10, 8), waterMist(), 0, 0.8, 12.5).scale.set(1.4, 0.6, 1.2)
       } else {
         for (let k = -1; k <= 1; k++) {
-          mesh(g, new T.CylinderGeometry(1.05, 1.65, 22, 9), sequoiaBark, k * 5.6, 8, 0)
-          mesh(g, new T.ConeGeometry(4.4, 14, 9), foliage, k * 5.6, 20, 0)
-          mesh(g, new T.ConeGeometry(3.2, 12, 9), foliage, k * 5.6, 27, 0)
+          mesh(g, new T.CylinderGeometry(1.05, 1.65, 22, 9), sequoiaBark(), k * 5.6, 8, 0)
+          mesh(g, new T.ConeGeometry(4.4, 14, 9), foliage(), k * 5.6, 20, 0)
+          mesh(g, new T.ConeGeometry(3.2, 12, 9), foliage(), k * 5.6, 27, 0)
         }
       }
       g.position.set(x, h, z)
@@ -892,34 +907,34 @@ export function earthOutposts(scene, t, { ground, clearance }) {
       // Mount Fuji Pass: Vermilion Torii gates, Chureito 5-story Pagoda, stone tōrō lanterns
       if (j % 3 === 0) {
         for (const s of [-5.2, 5.2]) {
-          mesh(g, new T.CylinderGeometry(0.95, 1.2, 2.2, 10), darkStone, s, 0.1, 0)
-          mesh(g, new T.CylinderGeometry(0.72, 0.88, 16, 12), gateRed, s, 9.0, 0)
+          mesh(g, new T.CylinderGeometry(0.95, 1.2, 2.2, 10), darkStone(), s, 0.1, 0)
+          mesh(g, new T.CylinderGeometry(0.72, 0.88, 16, 12), gateRed(), s, 9.0, 0)
         }
-        box(g, gateRed, 15.2, 1.1, 1.1, 0, 13.4, 0)
-        box(g, gateRed, 1.1, 2.8, 0.9, 0, 15.0, 0)
+        box(g, gateRed(), 15.2, 1.1, 1.1, 0, 13.4, 0)
+        box(g, gateRed(), 1.1, 2.8, 0.9, 0, 15.0, 0)
         for (let seg = -3; seg <= 3; seg++) {
           const sx = seg * 2.55, curveY = 16.5 + seg * seg * 0.16, tilt = seg * 0.10
-          box(g, gateRed, 2.7, 1.0, 1.5, sx, curveY, 0).rotation.z = tilt
-          box(g, darkSteel, 2.85, 0.55, 1.75, sx, curveY + 0.72, 0).rotation.z = tilt
+          box(g, gateRed(), 2.7, 1.0, 1.5, sx, curveY, 0).rotation.z = tilt
+          box(g, darkSteel(), 2.85, 0.55, 1.75, sx, curveY + 0.72, 0).rotation.z = tilt
         }
       } else if (j % 3 === 1) {
-        box(g, darkStone, 11.5, 2.0, 11.5, 0, 0, 0)
+        box(g, darkStone(), 11.5, 2.0, 11.5, 0, 0, 0)
         for (let tier = 0; tier < 5; tier++) {
           const w = 9.4 - tier * 1.15
           const py = 1.0 + tier * 5.0
-          box(g, roofWhite, w - 1.4, 3.8, w - 1.4, 0, py + 1.9, 0)
+          box(g, roofWhite(), w - 1.4, 3.8, w - 1.4, 0, py + 1.9, 0)
           for (const cx of [-1, 1]) for (const cz of [-1, 1]) {
-            box(g, gateRed, 0.55, 3.9, 0.55, cx * (w * 0.5 - 0.8), py + 1.9, cz * (w * 0.5 - 0.8))
+            box(g, gateRed(), 0.55, 3.9, 0.55, cx * (w * 0.5 - 0.8), py + 1.9, cz * (w * 0.5 - 0.8))
           }
-          box(g, roofRed, w + 0.8, 0.55, w + 0.8, 0, py + 3.9, 0)
-          box(g, slateRoof, w + 2.2, 0.75, w + 2.2, 0, py + 4.45, 0)
+          box(g, roofRed(), w + 0.8, 0.55, w + 0.8, 0, py + 3.9, 0)
+          box(g, slateRoof(), w + 2.2, 0.75, w + 2.2, 0, py + 4.45, 0)
         }
-        mesh(g, new T.CylinderGeometry(0.18, 0.42, 7.5, 8), goldMat, 0, 29.5, 0)
+        mesh(g, new T.CylinderGeometry(0.18, 0.42, 7.5, 8), goldMat(), 0, 29.5, 0)
       } else {
         for (const ox of [-4.5, 4.5]) {
-          mesh(g, new T.CylinderGeometry(0.55, 0.85, 3.8, 6), concrete, ox, 1.0, 0)
-          box(g, winWarm, 1.2, 1.2, 1.2, ox, 3.4, 0)
-          mesh(g, new T.ConeGeometry(1.4, 1.2, 6), darkStone, ox, 4.5, 0)
+          mesh(g, new T.CylinderGeometry(0.55, 0.85, 3.8, 6), concrete(), ox, 1.0, 0)
+          box(g, winWarm(), 1.2, 1.2, 1.2, ox, 3.4, 0)
+          mesh(g, new T.ConeGeometry(1.4, 1.2, 6), darkStone(), ox, 4.5, 0)
         }
       }
       g.position.set(x, h, z)
@@ -934,82 +949,92 @@ export function earthOutposts(scene, t, { ground, clearance }) {
     const gBridge = new T.Group()
     buildGoldenGateTower(gBridge, -290, -880, 2.9)
     buildGoldenGateTower(gBridge, -110, -880, 2.9)
-    box(gBridge, gateRed, 320, 3.8, 7.5, -200, 32, -880)
-    cableCurve(gBridge, gateRed, [[-390, 52, -880], [-290, 114, -880], [-200, 44, -880], [-110, 114, -880], [-10, 52, -880]], 0.95, 28)
+    box(gBridge, gateRed(), 320, 3.8, 7.5, -200, 32, -880)
+    cableCurve(gBridge, gateRed(), [[-390, 52, -880], [-290, 114, -880], [-200, 44, -880], [-110, 114, -880], [-10, 52, -880]], 0.95, 28)
     gBridge.position.y = -24
     horizon.add(gBridge)
 
     // Transamerica Pyramid with wing cores & spire
-    const tp = mesh(horizon, new T.ConeGeometry(30, 185, 4), roofWhite, 210, 68, -900)
+    const tp = mesh(horizon, new T.ConeGeometry(30, 185, 4), roofWhite(), 210, 68, -900)
     tp.rotation.y = PI / 4
-    box(horizon, roofWhite, 12, 110, 44, 210, 32, -900)
-    mesh(horizon, new T.SphereGeometry(2.5, 8, 8), warmWhiteLight, 210, 162, -900)
+    box(horizon, roofWhite(), 12, 110, 44, 210, 32, -900)
+    mesh(horizon, new T.SphereGeometry(2.5, 8, 8), warmWhiteLight(), 210, 162, -900)
 
     // Salesforce Tower
-    mesh(horizon, new T.CylinderGeometry(11, 23, 218, 16), sfGlassMat || sfBayGlass, 320, 84, -910)
-    mesh(horizon, new T.CylinderGeometry(11.4, 11.4, 8.5, 16), roofWhite, 320, 186, -910)
+    mesh(horizon, new T.CylinderGeometry(11, 23, 218, 16), sfGlassMat(), 320, 84, -910)
+    mesh(horizon, new T.CylinderGeometry(11.4, 11.4, 8.5, 16), roofWhite(), 320, 186, -910)
 
-    uvBox(horizon, sfGraniteMat || darkStone, 34, 145, 34, 130, 48, -915, null, [1.5, 3.0])
-    uvBox(horizon, sfGlassMat || sfBayGlass, 28, 122, 28, 265, 37, -920, null, [1.2, 2.6])
-    uvBox(horizon, sfGlassMat || sfBayGlass, 30, 112, 26, 390, 32, -922, null, [1.2, 2.4])
+    uvBox(horizon, sfGraniteMat(), 34, 145, 34, 130, 48, -915, null, [1.5, 3.0])
+    uvBox(horizon, sfGlassMat(), 28, 122, 28, 265, 37, -920, null, [1.2, 2.6])
+    uvBox(horizon, sfGlassMat(), 30, 112, 26, 390, 32, -922, null, [1.2, 2.4])
 
-    // Coit Tower on Telegraph Hill
-    mesh(horizon, new T.SphereGeometry(48, 16, 8), foliage, 470, -24, -880).scale.set(1.5, 0.72, 1.2)
-    mesh(horizon, new T.CylinderGeometry(8.5, 10.5, 72, 12), concrete, 470, 32, -880)
-    mesh(horizon, new T.CylinderGeometry(9.5, 9.5, 7, 12), winWarm, 470, 68, -880)
+    // Coit Tower on sculpted Telegraph Hill
+    const vMat = vertexMat(0.92, 0.04)
+    mesh(horizon, sculptMountainGeo(101, { radius: 74, height: 42, style: 'coastal', widthScale: 1.35, depthScale: 1.1, palette: { grass: [0.22, 0.39, 0.20], rock: [0.40, 0.39, 0.37] } }), vMat, 470, -26, -880)
+    mesh(horizon, new T.CylinderGeometry(8.5, 10.5, 72, 12), concrete(), 470, 32, -880)
+    mesh(horizon, new T.CylinderGeometry(9.5, 9.5, 7, 12), winWarm(), 470, 68, -880)
 
-    // Alcatraz Island with white lighthouse & water tower
-    mesh(horizon, new T.SphereGeometry(42, 14, 8), darkStone, -480, -32, -810).scale.set(1.8, 0.48, 0.9)
-    box(horizon, creamStone, 38, 12, 14, -480, -10, -810)
-    mesh(horizon, new T.CylinderGeometry(2.6, 3.6, 26, 10), roofWhite, -455, 2, -810)
-    mesh(horizon, new T.SphereGeometry(2.8, 8, 8), warmWhiteLight, -455, 16, -810)
+    // Sculpted Marin Headlands & East Bay coastal ridges wrapping SF Bay
+    mesh(horizon, sculptMountainGeo(102, { radius: 220, height: 98, style: 'coastal', widthScale: 1.7, depthScale: 0.9, palette: { grass: [0.34, 0.43, 0.27], rock: [0.48, 0.44, 0.39] } }), vMat, -430, -26, -915)
+    mesh(horizon, sculptMountainGeo(103, { radius: 195, height: 86, style: 'coastal', widthScale: 1.5, depthScale: 1.0, palette: { grass: [0.32, 0.42, 0.26], rock: [0.46, 0.43, 0.38] } }), vMat, 820, -26, -810)
+    mesh(horizon, sculptMountainGeo(104, { radius: 210, height: 78, style: 'coastal', widthScale: 1.6, depthScale: 0.85, palette: { grass: [0.36, 0.44, 0.28], rock: [0.46, 0.43, 0.39] } }), vMat, -590, -24, -180)
+    mesh(horizon, sculptMountainGeo(105, { radius: 185, height: 72, style: 'coastal', widthScale: 1.5, depthScale: 0.95, palette: { grass: [0.31, 0.40, 0.25], rock: [0.44, 0.42, 0.39] } }), vMat, 960, -24, 180)
+
+    // Alcatraz Island rocky outcrop with white lighthouse & water tower
+    mesh(horizon, sculptMountainGeo(106, { radius: 52, height: 22, style: 'granite', widthScale: 1.55, depthScale: 0.82 }), vMat, -480, -28, -810)
+    box(horizon, creamStone(), 38, 12, 14, -480, -10, -810)
+    mesh(horizon, new T.CylinderGeometry(2.6, 3.6, 26, 10), roofWhite(), -455, 2, -810)
+    mesh(horizon, new T.SphereGeometry(2.8, 8, 8), warmWhiteLight(), -455, 16, -810)
 
     // Eastern Bay Bridge silver towers
     for (const bx of [890, 960]) {
-      box(horizon, silver, 8, 120, 16, bx, 36, -340)
-      box(horizon, silver, 8, 6, 38, bx, 72, -340)
+      box(horizon, silver(), 8, 120, 16, bx, 36, -340)
+      box(horizon, silver(), 8, 6, 38, bx, 72, -340)
     }
-    box(horizon, darkSteel, 14, 4, 240, 925, 14, -340)
+    box(horizon, darkSteel(), 14, 4, 240, 925, 14, -340)
 
     // Twin Peaks Sutro Tower
     const stx = 690, stz = -840
     for (const ang of [0, 2.09, 4.19]) {
-      span(horizon, gateRed, stx + cos(ang) * 14, 18, stz + sin(ang) * 14, stx + cos(ang) * 5, 95, stz + sin(ang) * 5, 1.4)
-      span(horizon, roofWhite, stx + cos(ang) * 5, 95, stz + sin(ang) * 5, stx + cos(ang) * 5, 135, stz + sin(ang) * 5, 0.8)
+      span(horizon, gateRed(), stx + cos(ang) * 14, 18, stz + sin(ang) * 14, stx + cos(ang) * 5, 95, stz + sin(ang) * 5, 1.4)
+      span(horizon, roofWhite(), stx + cos(ang) * 5, 95, stz + sin(ang) * 5, stx + cos(ang) * 5, 135, stz + sin(ang) * 5, 0.8)
     }
-    box(horizon, gateRed, 16, 3.5, 16, stx, 70, stz)
+    box(horizon, gateRed(), 16, 3.5, 16, stx, 70, stz)
     addBeacon(stx, 138, stz, 2.2)
   } else if (t.id === 1) {
-    // 360° stratified Grand Canyon rim mesas
-    for (const [mx, mz, mr, mh] of [[80, -920, 115, 125], [390, -910, 95, 110], [-560, -180, 110, 130], [980, -120, 120, 135], [-460, 480, 105, 118], [860, 390, 112, 122]]) {
-      mesh(horizon, new T.CylinderGeometry(mr * 0.72, mr, mh * 0.48, 9), darkRedRock, mx, mh * 0.24 - 18, mz)
-      mesh(horizon, new T.CylinderGeometry(mr * 0.52, mr * 0.70, mh * 0.30, 9), canyonRock, mx, mh * 0.62 - 18, mz)
-      mesh(horizon, new T.CylinderGeometry(mr * 0.38, mr * 0.50, mh * 0.22, 8), buffStone, mx, mh * 0.88 - 18, mz)
-    }
+    // 360° uniquely sculpted stratified Grand Canyon rim mesas
+    const mMat = vertexMat(0.92, 0.04)
+    const mesas = [
+      [80, -920, 130, 132, 1.35, 0.95], [390, -910, 112, 114, 1.15, 1.0], [-560, -180, 128, 136, 1.4, 0.9],
+      [980, -120, 135, 140, 1.25, 1.05], [-460, 480, 118, 122, 1.3, 0.92], [860, 390, 124, 126, 1.2, 1.0]
+    ]
+    mesas.forEach(([mx, mz, mr, mh, ws, ds], i) => {
+      mesh(horizon, sculptMountainGeo(201 + i * 7, { radius: mr, height: mh, style: 'mesa', widthScale: ws, depthScale: ds }), mMat, mx, -20, mz)
+    })
   } else if (t.id === 2) {
     // Tokyo 360° Horizon: Shinjuku cluster, Minato/Tokyo Tower + Rainbow Bridge, Sumida/Tokyo Skytree
     const gShinjuku = new T.Group()
-    buildShinjukuTMG(gShinjuku, -180, -895, 3.1, tokyoConcreteMat)
+    buildShinjukuTMG(gShinjuku, -180, -895, 3.1, tokyoConcreteMat())
     gShinjuku.position.y = -20
     horizon.add(gShinjuku)
     addBeacon(-195, 136, -895, 1.9)
     addBeacon(-165, 136, -895, 1.9)
 
-    mesh(horizon, new T.CylinderGeometry(14, 21, 142, 12), tokyoGlassMat, -285, 52, -910)
-    mesh(horizon, new T.CylinderGeometry(15, 28, 128, 4), tokyoConcreteMat, -80, 44, -915).rotation.y = PI / 4
+    mesh(horizon, new T.CylinderGeometry(14, 21, 142, 12), tokyoGlassMat(), -285, 52, -910)
+    mesh(horizon, new T.CylinderGeometry(15, 28, 128, 4), tokyoConcreteMat(), -80, 44, -915).rotation.y = PI / 4
     for (const [k, bh] of [[-1, 145], [0, 165], [1, 130]]) {
-      uvBox(horizon, tokyoDarkMat, 16, bh, 22, -370 + k * 19, bh * 0.5 - 20, -905, null, [0.9, bh / 24])
+      uvBox(horizon, tokyoDarkMat(), 16, bh, 22, -370 + k * 19, bh * 0.5 - 20, -905, null, [0.9, bh / 24])
     }
 
     const gMinato = new T.Group()
     buildTokyoTower(gMinato, 165, -900, 3.4)
     for (const rx of [295, 425]) {
-      for (const side of [-10, 10]) box(gMinato, skytreeWhite, 5, 76, 5, rx + side, 26, -885)
-      box(gMinato, skytreeWhite, 25, 4.5, 5, rx, 58, -885)
-      box(gMinato, skytreeWhite, 25, 4.0, 5, rx, 36, -885)
+      for (const side of [-10, 10]) box(gMinato, skytreeWhite(), 5, 76, 5, rx + side, 26, -885)
+      box(gMinato, skytreeWhite(), 25, 4.5, 5, rx, 58, -885)
+      box(gMinato, skytreeWhite(), 25, 4.0, 5, rx, 36, -885)
     }
-    box(gMinato, darkSteel, 240, 3.8, 14, 360, 18, -885)
-    cableCurve(gMinato, warmWhiteLight, [[245, 22, -885], [295, 64, -885], [360, 26, -885], [425, 64, -885], [475, 22, -885]], 0.7, 24)
+    box(gMinato, darkSteel(), 240, 3.8, 14, 360, 18, -885)
+    cableCurve(gMinato, warmWhiteLight(), [[245, 22, -885], [295, 64, -885], [360, 26, -885], [425, 64, -885], [475, 22, -885]], 0.7, 24)
     gMinato.position.y = -20
     horizon.add(gMinato)
 
@@ -1020,15 +1045,15 @@ export function earthOutposts(scene, t, { ground, clearance }) {
     addBeacon(940, 258, -140, 2.8)
 
     const horizonTowers = [
-      [-450, -890, 28, 118, tokyoGlassMat], [-25, -920, 32, 134, tokyoDarkMat], [45, -915, 26, 112, tokyoConcreteMat],
-      [95, -905, 30, 148, tokyoGlassMat], [225, -925, 28, 128, tokyoDarkMat], [545, -905, 30, 136, tokyoGlassMat],
-      [625, -895, 26, 114, tokyoConcreteMat], [910, -320, 32, 142, tokyoDarkMat], [925, 40, 28, 120, tokyoGlassMat],
-      [-555, -240, 30, 128, tokyoGlassMat], [-545, 10, 26, 108, tokyoConcreteMat]
+      [-450, -890, 28, 118, tokyoGlassMat()], [-25, -920, 32, 134, tokyoDarkMat()], [45, -915, 26, 112, tokyoConcreteMat()],
+      [95, -905, 30, 148, tokyoGlassMat()], [225, -925, 28, 128, tokyoDarkMat()], [545, -905, 30, 136, tokyoGlassMat()],
+      [625, -895, 26, 114, tokyoConcreteMat()], [910, -320, 32, 142, tokyoDarkMat()], [925, 40, 28, 120, tokyoGlassMat()],
+      [-555, -240, 30, 128, tokyoGlassMat()], [-545, 10, 26, 108, tokyoConcreteMat()]
     ]
     for (let i = 0; i < horizonTowers.length; i++) {
       const [tx, tz, bw, bh, mat] = horizonTowers[i]
       uvBox(horizon, mat, bw, bh, bw, tx, bh * 0.5 - 20, tz, null, [1.2, bh / 26])
-      box(horizon, darkSteel, bw * 0.65, 10, bw * 0.65, tx, bh - 15, tz)
+      box(horizon, darkSteel(), bw * 0.65, 10, bw * 0.65, tx, bh - 15, tz)
       if (i % 2 === 0) addBeacon(tx, bh - 8, tz, 1.8)
     }
   } else if (t.id === 3) {
@@ -1040,93 +1065,105 @@ export function earthOutposts(scene, t, { ground, clearance }) {
       const gq = new T.Group(); buildSteppedPyramid(gq, 28, 6, false); gq.position.set(410 + q * 32, -14, -840); horizon.add(gq)
     }
   } else if (t.id === 4) {
-    // Matterhorn + 360° Pennine/Bernese Alps ring
-    const alpineMat = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.04 })
+    // Signature Matterhorn centerpiece + 360° uniquely sculpted multi-peak Alps massifs
+    const alpineMat = vertexMat(0.88, 0.04)
     mesh(horizon, matterhornGeo(180, 256), alpineMat, 235, -18, -920)
-    mesh(horizon, matterhornGeo(145, 195), alpineMat, -190, -22, -910).rotation.y = 1.1
-    mesh(horizon, matterhornGeo(150, 205), alpineMat, 680, -20, -895).rotation.y = -0.8
-    mesh(horizon, matterhornGeo(135, 180), alpineMat, -560, -24, -180).rotation.y = 2.1
-    mesh(horizon, matterhornGeo(150, 210), alpineMat, 960, -22, -120).rotation.y = -1.6
+    const massifs = [
+      [-190, -910, 195, 205, 1.45, 0.95], [680, -895, 210, 218, 1.5, 1.0],
+      [-560, -180, 185, 192, 1.35, 1.05], [960, -120, 205, 224, 1.45, 0.92],
+      [-390, 520, 190, 186, 1.4, 0.95], [760, 510, 195, 198, 1.38, 1.0]
+    ]
+    massifs.forEach(([mx, mz, mr, mh, ws, ds], i) => {
+      mesh(horizon, sculptMountainGeo(401 + i * 11, { radius: mr, height: mh, style: 'alpine', widthScale: ws, depthScale: ds }), alpineMat, mx, -22, mz)
+    })
   } else if (t.id === 5) {
     // Paris Horizon: Eiffel Tower, Haussmann skyline, Sacré-Cœur, Les Invalides golden dome, La Défense Grande Arche
     const eGroup = new T.Group()
-    buildEiffel(eGroup, 180, -900, 4.9, bronzeIron)
+    buildEiffel(eGroup, 180, -900, 4.9, bronzeIron())
     eGroup.position.y = -18
     horizon.add(eGroup)
 
     for (const [hx, hw, hh] of [[-50, 46, 40], [35, 50, 42], [290, 48, 40], [380, 46, 42], [465, 48, 40]]) {
-      uvBox(horizon, parisStoneMat, hw, hh, 34, hx, hh * 0.5 - 16, -905, [0, 0, 1, 0.72])
-      const man = mesh(horizon, new T.CylinderGeometry(0.76, 1.0, 10, 4), slateRoof, hx, hh - 11, -905)
+      uvBox(horizon, parisStoneMat(), hw, hh, 34, hx, hh * 0.5 - 16, -905, [0, 0, 1, 0.72])
+      const man = mesh(horizon, new T.CylinderGeometry(0.76, 1.0, 10, 4), slateRoof(), hx, hh - 11, -905)
       man.rotation.y = PI / 4; man.scale.set(hw / Math.SQRT2, 1, 34 / Math.SQRT2)
     }
     // Les Invalides gilded dome
-    box(horizon, creamStone, 32, 22, 32, 100, -4, -895)
-    mesh(horizon, new T.CylinderGeometry(12, 13, 18, 16), creamStone, 100, 16, -895)
-    mesh(horizon, new T.SphereGeometry(12.2, 16, 10, 0, PI * 2, 0, PI * 0.5), goldMat, 100, 25, -895).scale.y = 1.25
-    mesh(horizon, new T.CylinderGeometry(0.6, 2.2, 14, 8), goldMat, 100, 46, -895)
+    box(horizon, creamStone(), 32, 22, 32, 100, -4, -895)
+    mesh(horizon, new T.CylinderGeometry(12, 13, 18, 16), creamStone(), 100, 16, -895)
+    mesh(horizon, new T.SphereGeometry(12.2, 16, 10, 0, PI * 2, 0, PI * 0.5), goldMat(), 100, 25, -895).scale.y = 1.25
+    mesh(horizon, new T.CylinderGeometry(0.6, 2.2, 14, 8), goldMat(), 100, 46, -895)
 
     // La Défense modern glass cluster + hollow white Grande Arche
     const lx = -560, lz = -220
-    for (const [ox, oz, w] of [[0, -28, 18], [0, 28, 18]]) box(horizon, roofWhite, 52, 85, w, lx + ox, 24, lz + oz)
-    box(horizon, roofWhite, 52, 16, 74, lx, 68, lz)
-    box(horizon, roofWhite, 52, 12, 74, lx, -12, lz)
-    uvBox(horizon, glassBlue, 28, 118, 28, lx - 35, 42, lz - 95, null, [1, 2])
-    uvBox(horizon, glassBlue, 26, 105, 26, lx + 25, 36, lz + 95, null, [1, 2])
+    for (const [ox, oz, w] of [[0, -28, 18], [0, 28, 18]]) box(horizon, roofWhite(), 52, 85, w, lx + ox, 24, lz + oz)
+    box(horizon, roofWhite(), 52, 16, 74, lx, 68, lz)
+    box(horizon, roofWhite(), 52, 12, 74, lx, -12, lz)
+    uvBox(horizon, glassBlue(), 28, 118, 28, lx - 35, 42, lz - 95, null, [1, 2])
+    uvBox(horizon, glassBlue(), 26, 105, 26, lx + 25, 36, lz + 95, null, [1, 2])
 
-    // Sacré-Cœur Basilica on Montmartre
-    mesh(horizon, new T.SphereGeometry(72, 16, 8), foliage, 610, -34, -890).scale.set(1.6, 0.72, 1.2)
-    box(horizon, roofWhite, 36, 22, 28, 610, 24, -890)
-    mesh(horizon, new T.SphereGeometry(11, 12, 8), roofWhite, 610, 44, -890).scale.y = 1.45
-    mesh(horizon, new T.SphereGeometry(6.5, 10, 8), roofWhite, 594, 39, -890).scale.y = 1.35
-    mesh(horizon, new T.SphereGeometry(6.5, 10, 8), roofWhite, 626, 39, -890).scale.y = 1.35
+    // Sacré-Cœur Basilica on sculpted Montmartre hill
+    const hMat = vertexMat(0.92, 0.04)
+    mesh(horizon, sculptMountainGeo(501, { radius: 98, height: 48, style: 'coastal', widthScale: 1.4, depthScale: 1.05, palette: { grass: [0.22, 0.39, 0.21], rock: [0.44, 0.42, 0.38] } }), hMat, 610, -26, -890)
+    box(horizon, roofWhite(), 36, 22, 28, 610, 24, -890)
+    mesh(horizon, new T.SphereGeometry(11, 12, 8), roofWhite(), 610, 44, -890).scale.y = 1.45
+    mesh(horizon, new T.SphereGeometry(6.5, 10, 8), roofWhite(), 594, 39, -890).scale.y = 1.35
+    mesh(horizon, new T.SphereGeometry(6.5, 10, 8), roofWhite(), 626, 39, -890).scale.y = 1.35
   } else if (t.id === 6) {
     // New York Harbor & Manhattan Multi-Cluster Horizon + Statue of Liberty
     const gNYC = new T.Group()
     buildOneWTC(gNYC, 120, -915, 3.2)
-    buildEmpireState(gNYC, 290, -910, 3.1, nycLimestoneMat)
-    buildChrysler(gNYC, 420, -915, 2.9, nycLimestoneMat)
+    buildEmpireState(gNYC, 290, -910, 3.1, nycLimestoneMat())
+    buildChrysler(gNYC, 420, -915, 2.9, nycLimestoneMat())
     gNYC.position.y = -24
     horizon.add(gNYC)
     addBeacon(120, 200, -915, 2.4)
     addBeacon(290, 174, -910, 2.1)
 
     // Citigroup Center (45° slanted white crown) + One Vanderbilt + 432 Park slender grid tower
-    uvBox(horizon, roofWhite, 28, 128, 28, 495, 42, -918)
-    const slant = mesh(horizon, new T.CylinderGeometry(0.1, 20, 28, 4), roofWhite, 495, 118, -918)
+    uvBox(horizon, roofWhite(), 28, 128, 28, 495, 42, -918)
+    const slant = mesh(horizon, new T.CylinderGeometry(0.1, 20, 28, 4), roofWhite(), 495, 118, -918)
     slant.rotation.y = PI / 4
-    uvBox(horizon, nycGlassMat, 30, 148, 30, 215, 52, -920, null, [1.4, 3.0])
-    mesh(horizon, new T.CylinderGeometry(0.8, 3.5, 38, 8), silver, 215, 145, -920)
-    uvBox(horizon, creamStone, 16, 172, 16, 360, 62, -945, null, [0.8, 3.8])
+    uvBox(horizon, nycGlassMat(), 30, 148, 30, 215, 52, -920, null, [1.4, 3.0])
+    mesh(horizon, new T.CylinderGeometry(0.8, 3.5, 38, 8), silver(), 215, 145, -920)
+    uvBox(horizon, creamStone(), 16, 172, 16, 360, 62, -945, null, [0.8, 3.8])
 
     const manhattanFill = [
-      [-15, -920, 28, 112, nycBrickMat], [45, -925, 28, 122, nycGlassMat], [175, -915, 26, 134, nycBronzeMat],
-      [355, -925, 30, 136, nycGlassMat], [565, -910, 28, 118, nycLimestoneMat], [640, -900, 30, 104, nycBrickMat],
-      [930, -240, 30, 132, nycGlassMat], [920, 20, 26, 118, nycBronzeMat], [935, 180, 28, 102, nycLimestoneMat]
+      [-15, -920, 28, 112, nycBrickMat()], [45, -925, 28, 122, nycGlassMat()], [175, -915, 26, 134, nycBronzeMat()],
+      [355, -925, 30, 136, nycGlassMat()], [565, -910, 28, 118, nycLimestoneMat()], [640, -900, 30, 104, nycBrickMat()],
+      [930, -240, 30, 132, nycGlassMat()], [920, 20, 26, 118, nycBronzeMat()], [935, 180, 28, 102, nycLimestoneMat()]
     ]
     for (const [bx, bz, bw, bh, mat] of manhattanFill) {
       uvBox(horizon, mat, bw, bh, bw, bx, bh * 0.5 - 24, bz, null, [1.2, bh / 24])
     }
     // Statue of Liberty on star-fort Liberty Island
     const lx = -310, lz = -870
-    mesh(horizon, new T.CylinderGeometry(28, 32, 16, 11), darkStone, lx, -18, lz)
-    box(horizon, paleLimestone, 22, 26, 22, lx, 12, lz)
-    mesh(horizon, new T.CylinderGeometry(5.5, 8.2, 42, 10), libertyGreen, lx, 46, lz)
-    mesh(horizon, new T.SphereGeometry(4.2, 10, 8), libertyGreen, lx, 70, lz)
-    span(horizon, libertyGreen, lx + 4.5, 62, lz, lx + 7.5, 86, lz, 1.5)
-    mesh(horizon, new T.SphereGeometry(2.8, 8, 8), goldGlow, lx + 7.5, 88, lz)
+    mesh(horizon, new T.CylinderGeometry(28, 32, 16, 11), darkStone(), lx, -18, lz)
+    box(horizon, paleLimestone(), 22, 26, 22, lx, 12, lz)
+    mesh(horizon, new T.CylinderGeometry(5.5, 8.2, 42, 10), libertyGreen(), lx, 46, lz)
+    mesh(horizon, new T.SphereGeometry(4.2, 10, 8), libertyGreen(), lx, 70, lz)
+    span(horizon, libertyGreen(), lx + 4.5, 62, lz, lx + 7.5, 86, lz, 1.5)
+    mesh(horizon, new T.SphereGeometry(2.8, 8, 8), goldGlow(), lx + 7.5, 88, lz)
   } else if (t.id === 7) {
-    // Half Dome + El Capitan sheer granite walls
-    const hdMat = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.04 })
+    // Half Dome + uniquely sculpted Yosemite sheer granite monoliths (El Capitan, Cathedral Spires, Sentinel Dome)
+    const hdMat = vertexMat(0.9, 0.04)
     mesh(horizon, halfDomeGeo(145, 215), hdMat, 330, -24, -920).rotation.y = -0.35
-    mesh(horizon, new T.CylinderGeometry(95, 125, 225, 8), granite, -160, 88, -915)
-    mesh(horizon, new T.CylinderGeometry(85, 115, 175, 8), granite, 650, 62, -910)
-    mesh(horizon, new T.CylinderGeometry(90, 120, 190, 8), granite, -560, 64, -180)
+    const walls = [
+      [-160, -915, 155, 238, 1.35, 0.95], [650, -910, 145, 186, 1.28, 1.0],
+      [-560, -180, 160, 205, 1.4, 0.92], [960, -150, 150, 198, 1.3, 1.0]
+    ]
+    walls.forEach(([wx, wz, wr, wh, ws, ds], i) => {
+      mesh(horizon, sculptMountainGeo(701 + i * 13, { radius: wr, height: wh, style: 'granite', widthScale: ws, depthScale: ds }), hdMat, wx, -22, wz)
+    })
   } else {
-    // High-res Mount Fuji + distant Hakone foothills
-    const fujiMat = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.04 })
+    // High-res Mount Fuji + uniquely sculpted forested Tanzawa/Hakone foothill ridges
+    const fujiMat = vertexMat(0.9, 0.04)
     mesh(horizon, fujiVolcanoGeo(365, 212, 46), fujiMat, 220, -18, -895)
-    mesh(horizon, new T.ConeGeometry(210, 72, 12), foliage, -280, 14, -890)
-    mesh(horizon, new T.ConeGeometry(195, 68, 12), foliage, 710, 12, -885)
+    const fPal = { grass: [0.20, 0.36, 0.22], rock: [0.34, 0.34, 0.38] }
+    mesh(horizon, sculptMountainGeo(801, { radius: 225, height: 84, style: 'coastal', widthScale: 1.5, depthScale: 0.95, palette: fPal }), fujiMat, -280, -20, -890)
+    mesh(horizon, sculptMountainGeo(802, { radius: 215, height: 78, style: 'coastal', widthScale: 1.45, depthScale: 1.0, palette: fPal }), fujiMat, 710, -20, -885)
+    mesh(horizon, sculptMountainGeo(803, { radius: 195, height: 70, style: 'coastal', widthScale: 1.6, depthScale: 0.88, palette: fPal }), fujiMat, -560, -22, -160)
+    mesh(horizon, sculptMountainGeo(804, { radius: 205, height: 74, style: 'coastal', widthScale: 1.55, depthScale: 0.92, palette: fPal }), fujiMat, 960, -22, 120)
   }
 
   batchGroup(foreground, { castShadow: true })

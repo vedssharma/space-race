@@ -118,24 +118,35 @@ export function rewardLabel(reward) {
   return `${catNames[reward.category] || reward.category} · ${item?.name || reward.id}`
 }
 
+function ensureTrackKeys(arr) {
+  if (!Array.isArray(arr)) return []
+  for (let i = 0; i < arr.length; i++) {
+    const v = arr[i]
+    if (typeof v !== 'string' || !v.includes(':')) return [...new Set(arr.map(normTrackEntry))]
+    for (let j = 0; j < i; j++) {
+      if (arr[j] === v) return [...new Set(arr.map(normTrackEntry))]
+    }
+  }
+  return arr
+}
+
 export function normalizeChallenges(state, now = new Date()) {
   normalizeProgress(state)
   if (!state.challenges || typeof state.challenges !== 'object') state.challenges = {}
   const ch = state.challenges
   if (!ch.stats || typeof ch.stats !== 'object') ch.stats = {}
-  ch.stats = {
-    raceWins: Number(ch.stats.raceWins) || 0,
-    cleanRuns10: Number(ch.stats.cleanRuns10) || 0,
-    zeroDamageRuns: Number(ch.stats.zeroDamageRuns) || 0,
-    ttRuns: Number(ch.stats.ttRuns) || 0,
-    ttRecordsBeaten: Number(ch.stats.ttRecordsBeaten) || 0,
-    tranquilitySub45: Boolean(ch.stats.tranquilitySub45),
-    ttTracks: Array.isArray(ch.stats.ttTracks) ? [...new Set(ch.stats.ttTracks.map(normTrackEntry))] : [],
-    winTracks: Array.isArray(ch.stats.winTracks) ? [...new Set(ch.stats.winTracks.map(normTrackEntry))] : [],
-    bestAir: Number(ch.stats.bestAir) || 0,
-    bestDrift: Number(ch.stats.bestDrift) || 0,
-    bestSpeedKmh: Number(ch.stats.bestSpeedKmh) || 0
-  }
+  const st = ch.stats
+  st.raceWins = Number(st.raceWins) || 0
+  st.cleanRuns10 = Number(st.cleanRuns10) || 0
+  st.zeroDamageRuns = Number(st.zeroDamageRuns) || 0
+  st.ttRuns = Number(st.ttRuns) || 0
+  st.ttRecordsBeaten = Number(st.ttRecordsBeaten) || 0
+  st.tranquilitySub45 = Boolean(st.tranquilitySub45)
+  st.ttTracks = ensureTrackKeys(st.ttTracks)
+  st.winTracks = ensureTrackKeys(st.winTracks)
+  st.bestAir = Number(st.bestAir) || 0
+  st.bestDrift = Number(st.bestDrift) || 0
+  st.bestSpeedKmh = Number(st.bestSpeedKmh) || 0
   if (!Array.isArray(ch.claimed)) ch.claimed = []
 
   const dk = dayKey(now)
@@ -150,7 +161,7 @@ export function normalizeChallenges(state, now = new Date()) {
     ch.weekly = { key: wk, progress: {}, tracks: [], claimed: [] }
   }
   if (!ch.weekly.progress || typeof ch.weekly.progress !== 'object') ch.weekly.progress = {}
-  ch.weekly.tracks = Array.isArray(ch.weekly.tracks) ? [...new Set(ch.weekly.tracks.map(normTrackEntry))] : []
+  ch.weekly.tracks = ensureTrackKeys(ch.weekly.tracks)
   if (!Array.isArray(ch.weekly.claimed)) ch.weekly.claimed = []
   return ch
 }
@@ -161,8 +172,7 @@ function defsForScope(scope, now) {
   return careerChallenges
 }
 
-export function listChallenges(state, scope = 'daily', now = new Date()) {
-  const ch = normalizeChallenges(state, now)
+function listChallengesNormalized(ch, scope, now) {
   const defs = defsForScope(scope, now)
   return defs.map(def => {
     let rawProg = 0
@@ -193,20 +203,29 @@ export function listChallenges(state, scope = 'daily', now = new Date()) {
   })
 }
 
+export function listChallenges(state, scope = 'daily', now = new Date()) {
+  return listChallengesNormalized(normalizeChallenges(state, now), scope, now)
+}
+
 export function claimableCount(state, now = new Date()) {
-  return ['daily', 'weekly', 'career']
-    .reduce((sum, scope) => sum + listChallenges(state, scope, now).filter(c => c.claimable).length, 0)
+  const ch = normalizeChallenges(state, now)
+  let count = 0
+  for (const scope of ['daily', 'weekly', 'career']) {
+    const list = listChallengesNormalized(ch, scope, now)
+    for (let i = 0; i < list.length; i++) if (list[i].claimable) count++
+  }
+  return count
 }
 
 export function recordRunForChallenges(state, run, now = new Date()) {
+  const ch = normalizeChallenges(state, now)
   const before = new Map()
   for (const scope of ['daily', 'weekly', 'career']) {
-    for (const c of listChallenges(state, scope, now)) {
+    for (const c of listChallengesNormalized(ch, scope, now)) {
       before.set(scope + ':' + c.id, c.completed)
     }
   }
 
-  const ch = normalizeChallenges(state, now)
   const st = ch.stats
   const isTrial = run.mode === 'trial'
   const planetId = run.planetId || 'moon'
@@ -243,7 +262,7 @@ export function recordRunForChallenges(state, run, now = new Date()) {
 
   const newlyCompleted = []
   for (const scope of ['daily', 'weekly', 'career']) {
-    for (const c of listChallenges(state, scope, now)) {
+    for (const c of listChallengesNormalized(ch, scope, now)) {
       if (c.completed && !before.get(scope + ':' + c.id)) newlyCompleted.push(c)
     }
   }
@@ -252,7 +271,7 @@ export function recordRunForChallenges(state, run, now = new Date()) {
 
 export function claimChallenge(state, scope, id, now = new Date()) {
   const ch = normalizeChallenges(state, now)
-  const item = listChallenges(state, scope, now).find(c => c.id === id)
+  const item = listChallengesNormalized(ch, scope, now).find(c => c.id === id)
   if (!item) return { ok: false, reason: 'not_found' }
   if (!item.completed) return { ok: false, reason: 'not_completed' }
   if (item.claimed) return { ok: false, reason: 'already_claimed' }

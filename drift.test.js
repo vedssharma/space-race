@@ -69,16 +69,17 @@ test('Shift does not deflect an airborne car, or apply the handbrake to a rival'
 test('tire marks darken on slip and never connect across airborne or reset gaps',()=>{
   const r=solo(),p=r.drivers[0],scene=new Scene(),draw=tireMarks(scene,r.track)
   const g=scene.getObjectByName('Tire tracks').geometry
-  draw([p]);p.z-=1;draw([p])
+  p.wheelSlipRatio=[0,0,.45,.45]
+  draw([p],0);p.z-=1;draw([p],.1)
   assert.equal(g.drawRange.count,12)
   const normal=g.attributes.color.getW(3)
-  p.handbrake=1;p.z-=1;draw([p])
+  p.handbrake=1;p.z-=1;draw([p],.2)
   assert.ok(g.attributes.color.getW(11)>normal)
-  p.air=1;p.z-=1;draw([p])
-  p.air=0;p.z-=1;draw([p])
-  p.z-=6;draw([p])
+  p.air=1;p.z-=1;draw([p],.3)
+  p.air=0;p.z-=1;draw([p],.4)
+  p.z-=6;draw([p],.5)
   assert.equal(g.drawRange.count,24)
-  for(let i=0;i<1600;i++){p.z-=1;draw([p])}
+  for(let i=0;i<2600;i++){p.z-=1;draw([p],.6+i*.01)}
   assert.equal(g.drawRange.count,g.index.count)
   assert.ok(g.attributes.position.array.every(Number.isFinite))
 })

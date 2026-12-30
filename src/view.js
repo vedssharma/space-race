@@ -10,9 +10,14 @@ import {debris} from './debris'
 import {roadSpeed,hazardLane,clamp} from './race'
 import {getPlanet} from './planets.js'
 import {earthVisualsFor,earthOutposts} from './earthThemes.js'
+import {sculptMountainGeo} from './geoSculpt.js'
 
 const {sin,cos,min,PI}=Math
 const sunY=[29,22,25,17,15,13,12,11,10]
+const CAM_DIST=[8.1,12.2]
+const CAM_HEIGHT=[3.55,6.0]
+const CAM_PITCH=[-.16,-.258]
+
 function spaceHardwareTextures(){
   const makeTex=(w,h,paint,srgb=true)=>{
     const c=document.createElement('canvas');c.width=w;c.height=h
@@ -191,41 +196,44 @@ function outposts(scene,t,{ground,clearance},planet=getPlanet('moon')){
   }
   batch(base);scene.add(base)
 
-  // Distant 360° planetary geological silhouettes tailored per non-Earth world
-  const pv=planet.visuals||{},rockColor=pv.stoneColor||0x8e9299
-  const hMat=new T.MeshStandardMaterial({color:rockColor,roughness:.95,metalness:.04})
+  // Distant 360° uniquely sculpted planetary geological silhouettes tailored per non-Earth world
+  const mtnMat=new T.MeshStandardMaterial({vertexColors:true,roughness:.94,metalness:.04})
   const hGroup=horizon
+  const glowGroup=new T.Group()
+  const seedBase=t.id*31+planet.name.length*13
   if(planet.id==='mars'){
-    // Stratified Valles Marineris canyon mesas + broad Olympus Mons shield profile
-    const rustDark=metal(0x6e311f,.04,.95),rustMid=metal(0x9c4d32,.04,.92),rustTop=metal(0xc2704e,.04,.92)
-    for(const [mx,mz,mr,mh] of [[120,-910,130,115],[460,-890,110,102],[-520,-200,125,118],[950,-140,130,120]]){
-      mesh(hGroup,new T.CylinderGeometry(mr*.76,mr,mh*.5,10),rustDark,mx,mh*.25-20,mz)
-      mesh(hGroup,new T.CylinderGeometry(mr*.58,mr*.74,mh*.32,10),rustMid,mx,mh*.65-20,mz)
-      mesh(hGroup,new T.CylinderGeometry(mr*.44,mr*.56,mh*.18,9),rustTop,mx,mh*.9-20,mz)
-    }
-    mesh(hGroup,new T.ConeGeometry(380,145,18),rustMid,-240,42,-930).scale.set(1.3,1,1)
+    const spots=[[120,-910,145,124,1.35,0.95],[460,-890,128,110,1.2,1.0],[-520,-200,140,126,1.4,0.92],[950,-140,142,128,1.3,1.0]]
+    spots.forEach(([mx,mz,mr,mh,ws,ds],i)=>{
+      mesh(hGroup,sculptMountainGeo(seedBase+i*7,{radius:mr,height:mh,style:'mesa',widthScale:ws,depthScale:ds,palette:{mesaTint:[1.15,.92,.82]}}),mtnMat,mx,-20,mz)
+    })
+    mesh(hGroup,sculptMountainGeo(seedBase+91,{radius:360,height:132,style:'volcano',widthScale:1.35,depthScale:1.0,palette:{base:[.42,.20,.14],hi:[.68,.36,.24]}}),mtnMat,-240,-22,-930)
   }else if(planet.id==='venus'){
-    // Hazy volcanic shield ridges + distant glowing magma fissures far off-track
+    const spots=[[180,-900,195,104,1.4,0.95],[580,-860,168,90,1.3,1.0],[-420,-780,185,96,1.45,0.92],[930,-160,180,98,1.35,1.0]]
+    spots.forEach(([mx,mz,mr,mh,ws,ds],i)=>{
+      mesh(hGroup,sculptMountainGeo(seedBase+i*9,{radius:mr,height:mh,style:'volcano',widthScale:ws,depthScale:ds,palette:{base:[.36,.22,.10],hi:[.68,.44,.18]}}),mtnMat,mx,-20,mz)
+    })
     const lavaGlow=new T.MeshBasicMaterial({color:0xff7b29})
-    for(const [mx,mz,mr,mh] of [[180,-900,180,96],[580,-860,150,82],[-420,-780,170,88],[930,-160,165,92]]){
-      mesh(hGroup,new T.ConeGeometry(mr,mh,12),hMat,mx,mh*.4-20,mz)
-    }
-    box(hGroup,lavaGlow,160,1.6,12,180,-12,-810)
-    box(hGroup,lavaGlow,110,1.4,10,-320,-12,-760)
+    box(glowGroup,lavaGlow,160,1.6,12,180,-12,-810)
+    box(glowGroup,lavaGlow,110,1.4,10,-320,-12,-760)
   }else if(planet.id==='mercury'){
-    // Jagged scorched lobate scarps (rupes)
-    for(const [mx,mz,w,h] of [[140,-905,280,118],[520,-890,220,98],[-460,-220,240,112],[940,-100,260,104]]){
-      mesh(hGroup,new T.ConeGeometry(w*.55,h,7),hMat,mx,h*.42-22,mz).scale.set(1.8,1,.65)
-    }
+    const spots=[[140,-905,220,124,1.6,0.72],[520,-890,185,104,1.5,0.78],[-460,-220,200,118,1.55,0.75],[940,-100,210,110,1.6,0.72]]
+    spots.forEach(([mx,mz,mr,mh,ws,ds],i)=>{
+      mesh(hGroup,sculptMountainGeo(seedBase+i*11,{radius:mr,height:mh,style:'scarp',widthScale:ws,depthScale:ds}),mtnMat,mx,-22,mz)
+    })
   }else{
-    // Moon: far sunlit crater rim walls & central peaks
-    for(const [mx,mz,mr,mh] of [[210,-925,210,105],[-290,-895,185,92],[660,-885,195,96],[-560,-140,180,88],[960,-160,190,94]]){
-      mesh(hGroup,new T.ConeGeometry(mr,mh,10),hMat,mx,mh*.38-24,mz).scale.set(1.4,1,.8)
-    }
+    const spots=[[210,-925,215,112,1.45,0.85],[-290,-895,195,98,1.35,0.88],[660,-885,205,102,1.4,0.86],[-560,-140,190,94,1.38,0.82],[960,-160,200,98,1.42,0.84]]
+    spots.forEach(([mx,mz,mr,mh,ws,ds],i)=>{
+      mesh(hGroup,sculptMountainGeo(seedBase+i*13,{radius:mr,height:mh,style:'crater',widthScale:ws,depthScale:ds}),mtnMat,mx,-24,mz)
+    })
   }
   batch(hGroup)
   hGroup.traverse(c=>{if(c.isMesh)c.castShadow=false})
   scene.add(hGroup)
+  if(glowGroup.children.length){
+    batch(glowGroup)
+    glowGroup.traverse(c=>{if(c.isMesh)c.castShadow=false})
+    scene.add(glowGroup)
+  }
 }
 
 function dustPuffTexture(){
@@ -240,46 +248,104 @@ function dustPuffTexture(){
   return new T.CanvasTexture(c)
 }
 
-function particles(scene,boostSpec,planet=getPlanet('moon'),trackId=0){
+function particles(scene,boostSpec,planet=getPlanet('moon'),trackId=0,surface=null){
   const pv=earthVisualsFor(planet,trackId),g=planet.gravity||1.62
   const puffMap=dustPuffTexture()
-  const makeLayer=(count,size,color,opacity,map,additive=false,vColor=false)=>{
+  const makeLayer=(count,size,color,opacity,map,additive=false,vColor=false,useLife=false)=>{
     const floors=new Float32Array(count),coords=new Float32Array(count*3).fill(-100),speeds=new Float32Array(count*3)
+    const life=useLife?new Float32Array(count):null
     const geo=new T.BufferGeometry()
-    geo.setAttribute('position',new T.BufferAttribute(coords,3))
-    let cols=null
+    const posAttr=new T.BufferAttribute(coords,3)
+    posAttr.setUsage(T.DynamicDrawUsage)
+    geo.setAttribute('position',posAttr)
+    let cols=null,colAttr=null
     if(vColor){
       cols=new Float32Array(count*3).fill(1)
-      geo.setAttribute('color',new T.BufferAttribute(cols,3))
+      colAttr=new T.BufferAttribute(cols,3)
+      colAttr.setUsage(T.DynamicDrawUsage)
+      geo.setAttribute('color',colAttr)
     }
     const mat=new T.PointsMaterial({size,color,map:map||null,transparent:true,opacity,depthWrite:false,vertexColors:vColor,blending:additive?T.AdditiveBlending:T.NormalBlending})
     const points=new T.Points(geo,mat)
     points.frustumCulled=false;scene.add(points)
-    return {count,floors,coords,speeds,cols,geo,next:0}
+    return {count,floors,coords,speeds,life,cols,posAttr,colAttr,geo,next:0,activeCount:0,posDirty:false,colorDirty:false}
   }
   const plume=makeLayer(900,.68,pv.dustColor??0xcac5bd,.36,puffMap)
   const grit=makeLayer(480,.085,pv.gritColor??0x9d9890,.75,null)
   const boostTrail=makeLayer(600,.52,0xffffff,.68,puffMap,true,true)
+  const tireSmoke=makeLayer(720,1.08,surface?.smokeColor??0xdce1e8,.44,puffMap,false,false,true)
+  const wetAmt=surface?.wet||0
   const playerParticleCol=new T.Color(boostSpec?.particle||'#70d8ff')
   const rivalParticleCol=new T.Color('#70d8ff')
   const tmpCol=new T.Color()
   const stepLayer=(layer,dt)=>{
-    const {coords,speeds,floors}=layer
-    for(let j=0;j<coords.length;j+=3)if(coords[j+1]>floors[j/3]){
-      speeds[j+1]-=dt*g
-      for(let k=0;k<3;k++)coords[j+k]+=speeds[j+k]*dt
-      if(coords[j+1]<=floors[j/3])coords[j+1]=-100
+    if(layer.activeCount===0&&!layer.posDirty&&!layer.colorDirty)return
+    const {coords,speeds,floors,life}=layer
+    let moved=false
+    if(layer.activeCount>0){
+      if(life){
+        const drag=Math.max(0,1-dt*1.8)
+        for(let idx=0;idx<life.length;idx++){
+          if(life[idx]>0){
+            const j=idx*3
+            life[idx]-=dt
+            speeds[j]*=drag;speeds[j+2]*=drag
+            speeds[j+1]+=dt*.45
+            coords[j]+=speeds[j]*dt
+            coords[j+1]+=speeds[j+1]*dt
+            coords[j+2]+=speeds[j+2]*dt
+            moved=true
+            if(life[idx]<=0){
+              life[idx]=0
+              coords[j+1]=-100
+              if(layer.activeCount>0)layer.activeCount--
+            }
+          }
+        }
+      }else{
+        for(let j=0;j<coords.length;j+=3){
+          const idx=j/3
+          if(coords[j+1]>floors[idx]){
+            speeds[j+1]-=dt*g
+            coords[j]+=speeds[j]*dt
+            coords[j+1]+=speeds[j+1]*dt
+            coords[j+2]+=speeds[j+2]*dt
+            moved=true
+            if(coords[j+1]<=floors[idx]){
+              coords[j+1]=-100
+              if(layer.activeCount>0)layer.activeCount--
+            }
+          }
+        }
+      }
     }
-    layer.geo.attributes.position.needsUpdate=true
-    if(layer.cols)layer.geo.attributes.color.needsUpdate=true
+    if(moved||layer.posDirty){
+      layer.posAttr.needsUpdate=true
+      layer.posDirty=false
+    }
+    if(layer.colorDirty&&layer.colAttr){
+      layer.colAttr.needsUpdate=true
+      layer.colorDirty=false
+    }
   }
-  const emit=(layer,x,y,z,floor,vx,vy,vz,col=null)=>{
-    const j=layer.next*3
-    layer.next=(layer.next+1)%layer.count
+  const emit=(layer,x,y,z,floor,vx,vy,vz,col=null,ttl=1.1)=>{
+    const idx=layer.next
+    const j=idx*3
+    layer.next=(idx+1)%layer.count
+    if(layer.life){
+      if(layer.life[idx]<=0)layer.activeCount++
+      layer.life[idx]=ttl
+    }else if(layer.coords[j+1]<=layer.floors[idx]){
+      layer.activeCount++
+    }
     layer.coords[j]=x;layer.coords[j+1]=y;layer.coords[j+2]=z
-    layer.floors[j/3]=floor
+    layer.floors[idx]=floor
     layer.speeds[j]=vx;layer.speeds[j+1]=vy;layer.speeds[j+2]=vz
-    if(layer.cols&&col){layer.cols[j]=col.r;layer.cols[j+1]=col.g;layer.cols[j+2]=col.b}
+    layer.posDirty=true
+    if(layer.cols&&col){
+      layer.cols[j]=col.r;layer.cols[j+1]=col.g;layer.cols[j+2]=col.b
+      layer.colorDirty=true
+    }
   }
   const lastPickups=new WeakMap()
   return (drivers,dt)=>{
@@ -307,6 +373,43 @@ function particles(scene,boostSpec,planet=getPlanet('moon'),trackId=0){
           const vz=Math.random()*3.6-1.8+cos(d.yaw)*kick
           if(Math.random()<.68)emit(plume,px,py,pz,d.deck,vx,vy,vz)
           else emit(grit,px,py,pz,d.deck,vx*1.15,vy*1.35,vz*1.15)
+        }
+      }
+      if(!d.air&&!d.finish&&d.y<=.06&&d.wheelSlipRatio){
+        const cy=cos(d.yaw),sy=sin(d.yaw),spd=Math.abs(d.v)
+        for(let w=0;w<4;w++){
+          const slipW=d.wheelSlipRatio[w]
+          const isRear=w>=2
+          const smokeEmit=slipW>.32&&(spd>2||Math.abs(d.wheelRpm?.[w]||0)>60)
+          const sprayEmit=isRear&&wetAmt>.35&&spd>12
+          if(!smokeEmit&&!sprayEmit)continue
+          const sx=w%2===0?-1:1,fz=isRear?1:-1
+          const ox=sx*1.032,oz=fz*1.47
+          const wx=d.x+cy*ox-sy*oz
+          const wz=d.z+sy*ox+cy*oz
+          const wy=d.deck+d.y+.14
+          if(smokeEmit){
+            const sAmt=dt*Math.min(200,(slipW-.32)*180)
+            for(let i=Math.random();i<sAmt;i++){
+              const out=sx*(.4+Math.random()*.8)
+              const back=1.5+Math.random()*2.5
+              const vx=cy*out-sy*back+(Math.random()-.5)*1.2
+              const vz=sy*out+cy*back+(Math.random()-.5)*1.2
+              const vy=.6+Math.random()*1.0
+              emit(tireSmoke,wx+(Math.random()-.5)*.28,wy,wz+(Math.random()-.5)*.28,d.deck,vx,vy,vz,null,.85+Math.random()*.65)
+            }
+          }
+          if(sprayEmit){
+            const wAmt=dt*Math.min(90,wetAmt*(spd-10)*3.2)
+            for(let i=Math.random();i<wAmt;i++){
+              const out=sx*(.3+Math.random()*.7)
+              const back=2.2+Math.random()*3.0
+              const vx=cy*out-sy*back+(Math.random()-.5)*1.0
+              const vz=sy*out+cy*back+(Math.random()-.5)*1.0
+              const vy=.8+Math.random()*1.1
+              emit(tireSmoke,wx+(Math.random()-.5)*.25,wy+.06,wz+(Math.random()-.5)*.25,d.deck,vx,vy,vz,null,.55+Math.random()*.4)
+            }
+          }
         }
       }
       if(!d.air&&d.landing>.22){
@@ -340,6 +443,7 @@ function particles(scene,boostSpec,planet=getPlanet('moon'),trackId=0){
     stepLayer(plume,dt)
     stepLayer(grit,dt)
     stepLayer(boostTrail,dt)
+    stepLayer(tireSmoke,dt)
   }
 }
 
@@ -354,9 +458,43 @@ function studioEnvironment(renderer){
   const tex=new T.CanvasTexture(c);tex.mapping=T.EquirectangularReflectionMapping;tex.colorSpace=T.SRGBColorSpace
   const pmrem=new T.PMREMGenerator(renderer)
   pmrem.compileEquirectangularShader()
-  const out=pmrem.fromEquirectangular(tex).texture
+  const rt=pmrem.fromEquirectangular(tex)
+  rt.userData=Object.assign(rt.userData||{},{shared:true})
+  rt.texture.userData=Object.assign(rt.texture.userData||{},{shared:true})
   tex.dispose();pmrem.dispose()
-  return out
+  return rt
+}
+
+function garageLookKey(spec,look){
+  const isStr=typeof look==='string'
+  const decal=isStr?null:look?.decal
+  const tires=isStr?null:look?.tires
+  const boost=isStr?null:look?.boost
+  return `${spec?.id||spec?.number||''}|${spec?.style||''}|${decal?.pattern||'twin'}|${tires?.rimStyle||'stock'}|${tires?.wall?1:0}|${boost?.style||'jet'}`
+}
+
+function disposeCarResources(car,scene){
+  if(!car)return
+  const trash=new Set()
+  for(const node of [car.root,car.shade]){
+    if(!node)continue
+    node.traverse(o=>{
+      if(o.geometry&&!o.geometry.userData?.shared)trash.add(o.geometry)
+      if(o.material){
+        const mats=Array.isArray(o.material)?o.material:[o.material]
+        for(const mat of mats){
+          if(!mat||mat.userData?.shared)continue
+          trash.add(mat)
+          for(const key of ['map','normalMap','bumpMap','roughnessMap','emissiveMap']){
+            const tex=mat[key]
+            if(tex&&!tex.userData?.shared)trash.add(tex)
+          }
+        }
+      }
+    })
+    if(scene)scene.remove(node)
+  }
+  for(const r of trash)if(r&&!r.userData?.shared)r.dispose()
 }
 
 export class View{
@@ -369,6 +507,13 @@ export class View{
     this.camera=new T.PerspectiveCamera(59,1,.08,2650)
     this.camLag=0;this.camLat=0
     this.garageOrbit={yaw:1,pitch:.12,lastDrag:-10}
+    this._studioEnvRT=null
+    this._inGarage=false
+    this._garageViewW=0;this._garageViewH=0;this._garageViewBoost=null
+    this._composerSamples=4
+    this._composerW=0;this._composerH=0;this._composerDpr=0
+    this._camState={heading:0,camLag:0,camLat:0,jitter:0}
+    this._camPose={position:[0,0,0],rotation:[0,0,0],fov:57}
     try{
       const rt=new T.WebGLRenderTarget(1,1,{type:T.HalfFloatType,samples:4})
       this.composer=new EffectComposer(this.renderer,rt)
@@ -385,18 +530,43 @@ export class View{
     this.resize()
   }
   resize(quality=this.quality||'High'){
+    const qualityChanged=this.quality!==quality
     this.quality=quality
     const dpr=Math.min(devicePixelRatio,quality==='High'?1.65:1)
     this.renderer.setPixelRatio(dpr)
     this.renderer.setSize(innerWidth,innerHeight,false)
     this.camera.aspect=innerWidth/innerHeight;this.camera.updateProjectionMatrix()
     this.renderer.shadowMap.enabled=quality!=='Low'
+    if(qualityChanged&&this.sun?.shadow){
+      const shadowSize=quality==='High'?2048:1024
+      if(this.sun.shadow.mapSize.x!==shadowSize||this.sun.shadow.mapSize.y!==shadowSize){
+        this.sun.shadow.mapSize.setScalar(shadowSize)
+        if(this.sun.shadow.map){
+          this.sun.shadow.map.dispose()
+          this.sun.shadow.map=null
+        }
+      }
+    }
     if(this.composer){
-      this.composer.setPixelRatio(dpr)
-      this.composer.setSize(innerWidth,innerHeight)
+      const targetSamples=quality==='High'?4:2
+      let resetComposer=false
+      if(quality!=='Low'&&this._composerSamples!==targetSamples){
+        this._composerSamples=targetSamples
+        const rw=Math.max(1,Math.floor(innerWidth*dpr))
+        const rh=Math.max(1,Math.floor(innerHeight*dpr))
+        this.composer.reset(new T.WebGLRenderTarget(rw,rh,{type:T.HalfFloatType,samples:targetSamples}))
+        resetComposer=true
+      }
+      if(resetComposer||this._composerW!==innerWidth||this._composerH!==innerHeight||this._composerDpr!==dpr){
+        this._composerW=innerWidth;this._composerH=innerHeight;this._composerDpr=dpr
+        this.composer._pixelRatio=dpr
+        this.composer.setSize(innerWidth,innerHeight)
+        this.bloomPass.setSize(Math.max(1,Math.floor(innerWidth*.5)),Math.max(1,Math.floor(innerHeight*.5)))
+      }
       this.bloomPass.enabled=quality!=='Low'
       this.bloomPass.strength=quality==='High'?.22:.16
     }
+    this._garageViewW=0;this._garageViewH=0
   }
   renderScene(){
     if(this.composer&&this.quality!=='Low'){
@@ -408,21 +578,29 @@ export class View{
   }
   clear(){
     if(!this.scene)return
-    const trash=new Set([this.scene.environment])
+    const trash=new Set()
+    if(this.scene.environment&&!this.scene.environment.userData?.shared)trash.add(this.scene.environment)
+    const envRT=this.scene.userData?.envRT
+    if(envRT&&!envRT.userData?.shared)trash.add(envRT)
     this.scene.traverse(o=>{
-      if(o.geometry)trash.add(o.geometry)
+      if(o.geometry&&!o.geometry.userData?.shared)trash.add(o.geometry)
       if(o.material){
         const mats=Array.isArray(o.material)?o.material:[o.material]
         for(const mat of mats){
+          if(!mat||mat.userData?.shared)continue
           trash.add(mat)
-          for(const key of ['map','normalMap','bumpMap','roughnessMap','emissiveMap'])if(mat[key])trash.add(mat[key])
+          for(const key of ['map','normalMap','bumpMap','roughnessMap','emissiveMap']){
+            const tex=mat[key]
+            if(tex&&!tex.userData?.shared)trash.add(tex)
+          }
         }
       }
-      o.shadow?.dispose()
+      if(o.shadow&&!o.shadow.userData?.shared)o.shadow.dispose()
       if(o.isInstancedMesh)o.dispose()
     })
-    trash.forEach(r=>r?.dispose())
+    for(const r of trash)if(r&&!r.userData?.shared)r.dispose()
     this.scene=null;this.cars=null;this.ghost=null;this.preview=null;this.moving=null;this.boostPads=null;this.chips=null;this.dust=null;this.traces=null;this.headlight=null;this.beams=null;this.jetLight=null;this.garageJetLight=null;this.waterMap=null;this.earthBeacons=null;this.sunOffset=null;this.boostPreview=false;this.boostSpec=null
+    this._inGarage=false;this._garageViewW=0;this._garageViewH=0;this._garageViewBoost=null
   }
   makeScene(withSky=true,planet=null,trackId=0){
     this.clear()
@@ -446,8 +624,39 @@ export class View{
     this.garageOrbit.pitch=clamp(this.garageOrbit.pitch+dy*.006,-.25,.55)
     this.garageOrbit.lastDrag=performance.now()*.001
   }
+  _syncGarageJetLight(previewBoost){
+    if(!this.scene)return
+    if(previewBoost){
+      if(!this.garageJetLight){
+        this.garageJetLight=new T.PointLight(this.boostSpec?.light||0x66ccff,22,14,1.4)
+        this.garageJetLight.position.set(0,.75,3.3)
+        this.scene.add(this.garageJetLight)
+      }else{
+        this.garageJetLight.visible=true
+        this.garageJetLight.color.set(this.boostSpec?.light||0x66ccff)
+        this.garageJetLight.intensity=22
+      }
+    }else if(this.garageJetLight){
+      this.garageJetLight.visible=false
+    }
+  }
   garage(spec,look,previewBoost=false){
+    const prevBoost=this.boostPreview
+    if(this._inGarage&&this.scene&&this.preview){
+      this.boostPreview=previewBoost;this.boostSpec=look?.boost||null
+      if(previewBoost&&!prevBoost){
+        this.garageOrbit.yaw=PI-.42
+        this.garageOrbit.pitch=.04
+        this.garageOrbit.lastDrag=-10
+      }
+      this.setGarageLook(spec,look)
+      this._syncGarageJetLight(previewBoost)
+      if(previewBoost)this.preview.animateBoost(.92,performance.now()*.001)
+      else this.preview.animateBoost(0)
+      return
+    }
     const scene=this.makeScene(false)
+    this._inGarage=true
     this.boostPreview=previewBoost;this.boostSpec=look?.boost||null
     this.garageOrbit.lastDrag=-10
     if(previewBoost){
@@ -455,7 +664,8 @@ export class View{
       this.garageOrbit.pitch=.04
     }
     scene.fog=new T.FogExp2(0x0a0c11,.032)
-    scene.environment=studioEnvironment(this.renderer)
+    if(!this._studioEnvRT)this._studioEnvRT=studioEnvironment(this.renderer)
+    scene.environment=this._studioEnvRT.texture
     scene.environmentIntensity=.95
     const car=vehicle(spec,look,spec.number)
     scene.add(car.root,car.shade)
@@ -469,47 +679,42 @@ export class View{
     const rim=new T.DirectionalLight(0x7fb4ff,1.9)
     rim.position.set(-5,4,6)
     scene.add(rim)
-    if(previewBoost){
-      this.garageJetLight=new T.PointLight(this.boostSpec?.light||0x66ccff,22,14,1.4)
-      this.garageJetLight.position.set(0,.75,3.3)
-      scene.add(this.garageJetLight)
-      car.animateBoost(.92,0)
-    }
+    this._syncGarageJetLight(previewBoost)
+    if(previewBoost)car.animateBoost(.92,0)
     this.sun.position.set(5,8,-5)
     this.preview=car
+    this._garageViewW=0;this._garageViewH=0
   }
   setGarageLook(spec,look){
     if(!this.scene||!this.preview){
       this.garage(spec,look,this.boostPreview)
       return
     }
+    this.boostSpec=look?.boost||null
     const old=this.preview
-    const trash=new Set()
-    for(const node of [old.root,old.shade]){
-      if(!node)continue
-      node.traverse(o=>{
-        if(o.geometry)trash.add(o.geometry)
-        if(o.material){
-          const mats=Array.isArray(o.material)?o.material:[o.material]
-          for(const mat of mats){
-            trash.add(mat)
-            for(const key of ['map','normalMap','bumpMap','roughnessMap','emissiveMap'])if(mat[key])trash.add(mat[key])
-          }
-        }
-      })
-      this.scene.remove(node)
+    const nextKey=garageLookKey(spec,look)
+    if(old.lookKey===nextKey&&typeof old.applyLook==='function'){
+      old.applyLook(look)
+      if(this.garageJetLight&&this.boostPreview){
+        this.garageJetLight.color.set(this.boostSpec?.light||0x66ccff)
+      }
+      return
     }
-    trash.forEach(r=>r?.dispose())
+    disposeCarResources(old,this.scene)
     const car=vehicle(spec,look,spec.number)
     car.shade.position.y=.016
     this.scene.add(car.root,car.shade)
     if(this.boostPreview)car.animateBoost(.92,performance.now()*.001)
+    if(this.garageJetLight&&this.boostPreview){
+      this.garageJetLight.color.set(this.boostSpec?.light||0x66ccff)
+    }
     this.preview=car
   }
   displayGarage(time){
     const camera=this.camera
-    const aspect=innerWidth/Math.max(1,innerHeight)
-    const r=innerWidth<740?8.2:aspect<1.1?7.6:5.9
+    const w=innerWidth,h=Math.max(1,innerHeight)
+    const aspect=w/h
+    const r=w<740?8.2:aspect<1.1?7.6:5.9
     if(this.boostPreview&&this.preview){
       this.preview.animateBoost(.92+.08*sin(time*7),time)
       if(this.garageJetLight){
@@ -526,10 +731,14 @@ export class View{
     }
     const ang=this.garageOrbit.yaw
     camera.position.set(r*sin(ang),(this.boostPreview?1.95:2.1)+this.garageOrbit.pitch*3.0,-r*cos(ang))
-    camera.fov=aspect<1.1?45:41;camera.updateProjectionMatrix();camera.lookAt(0,this.boostPreview?.68:.74,this.boostPreview?.55:0)
-    const offX=innerWidth<740?0:-innerWidth*(aspect<1.1?.085:.16)
-    const offY=innerWidth<740?innerHeight*.19:aspect<1.1?-innerHeight*.05:0
-    camera.setViewOffset(innerWidth,innerHeight,offX,offY,innerWidth,innerHeight)
+    camera.lookAt(0,this.boostPreview?.68:.74,this.boostPreview?.55:0)
+    if(w!==this._garageViewW||h!==this._garageViewH||this.boostPreview!==this._garageViewBoost){
+      this._garageViewW=w;this._garageViewH=h;this._garageViewBoost=this.boostPreview
+      camera.fov=aspect<1.1?45:41
+      const offX=w<740?0:-w*(aspect<1.1?.085:.16)
+      const offY=w<740?h*.19:aspect<1.1?-h*.05:0
+      camera.setViewOffset(w,h,offX,offY,w,h)
+    }
     this.renderScene()
   }
   load(race,look){
@@ -558,29 +767,13 @@ export class View{
     this.cars=race.drivers.map((d,i)=>{
       const plate=i===0?d.model.number:(platePool[i-1]||String(10+i))
       const car=vehicle(d.model,[look,'#f39a25','#468cec','#bf2544','#22c58b','#a855f7'][i]||'#e5e7eb',plate)
+      car.setSurfaceProfile?.(race.surface)
       scene.add(car.root,car.shade)
       return car
     })
     if(race.mode==='trial'){
-      this.ghost=vehicle(race.drivers[0].model,'#38d9ff','PB')
-      const ghostMat=new T.MeshStandardMaterial({color:0x38d9ff,emissive:0x1a9cff,emissiveIntensity:.75,transparent:true,opacity:.32,depthWrite:false,roughness:.25})
-      const oldMats=new Set()
-      this.ghost.root.traverse(o=>{
-        if(o.isMesh&&o.material){
-          if(Array.isArray(o.material))o.material.forEach(m=>oldMats.add(m))
-          else oldMats.add(o.material)
-          o.material=ghostMat
-        }
-      })
-      oldMats.forEach(m=>{
-        for(const key of ['map','normalMap','bumpMap','roughnessMap'])m[key]?.dispose()
-        m.dispose()
-      })
+      this.ghost=vehicle(race.drivers[0].model,'#38d9ff','PB',{ghost:true})
       this.ghost.root.visible=false
-      this.ghost.shade.visible=false
-      this.ghost.shade.geometry?.dispose()
-      this.ghost.shade.material?.map?.dispose()
-      this.ghost.shade.material?.dispose()
       scene.add(this.ghost.root)
     }
     const headlight=this.headlight=new T.SpotLight(0xf3f7ff,22,78,.56,.65,1.3)
@@ -600,19 +793,22 @@ export class View{
       this.cars[0].body.add(m)
       return m
     })
-    this.traces=tireMarks(scene,t)
-    this.dust=particles(scene,this.boostSpec,planet,t.id)
+    this.traces=tireMarks(scene,t,race.surface)
+    this.dust=particles(scene,this.boostSpec,planet,t.id,race.surface)
     this.chips=debris(scene,planet.gravity)
     this.heading=race.drivers[0].yaw
     this.camLag=0;this.camLat=0
   }
   draw(race,dt,mode,lookBack=false){
     const d=race.drivers[0],t=race.track,c=this.camera
-    this.cars.forEach((car,i)=>{
-      car.root.visible=i===0?true:(!race.drivers[i].finish||race.time-race.drivers[i].finish<4.2)
-      car.shade.visible=car.root.visible
-      car.update(race.drivers[i])
-    })
+    const cars=this.cars
+    for(let i=0;i<cars.length;i++){
+      const car=cars[i],drv=race.drivers[i]
+      const vis=i===0?true:(!drv.finish||race.time-drv.finish<4.2)
+      car.root.visible=vis
+      car.shade.visible=vis
+      car.update(drv)
+    }
     if(this.ghost){
       const gp=race.ghostPose
       if(gp){
@@ -624,7 +820,7 @@ export class View{
     if(this.headlight){
       const on=this.quality!=='Low'&&d.zones.front<.75
       this.headlight.visible=on
-      for(const b of this.beams)b.visible=on&&mode!==2
+      for(let i=0;i<this.beams.length;i++)this.beams[i].visible=on&&mode!==2
       if(on){
         const sy=sin(d.yaw),cy=cos(d.yaw),sp=d.air?d.pitch:Math.atan(d.grade)+d.pitch*.7
         this.headlight.position.set(d.x+sy*2.35,d.deck+d.y+.82+(d.heave||0),d.z-cy*2.35)
@@ -642,7 +838,8 @@ export class View{
         if(this.boostSpec?.style==='rainbow')this.jetLight.color.setHSL((performance.now()*.0006)%1,.95,.6)
       }
     }
-    for(const {g,h} of this.moving){
+    for(let i=0;i<this.moving.length;i++){
+      const {g,h}=this.moving[i]
       const p=t.at(h.s,hazardLane(h,race.time))
       g.position.set(p.x,t.height(h.s),p.z)
     }
@@ -657,7 +854,7 @@ export class View{
         this.earthBeacons[i].visible=((nowS*1.3+i*.41)%1)<.65
       }
     }
-    this.traces(race.drivers)
+    this.traces(race.drivers,race.time)
     this.dust(race.drivers,dt)
     this.chips(race.drivers,dt)
     const speed=roadSpeed(d)
@@ -674,60 +871,71 @@ export class View{
       const targetLat=clamp(-d.side*.09,-1.1,1.1)
       this.camLat+=(targetLat-this.camLat)*(1-Math.exp(-dt*4.5))
     }
-    const pose=cameraPose(d,t,mode,{heading:this.heading,camLag:this.camLag,camLat:this.camLat,jitter},lookBack)
-    c.position.set(...pose.position)
-    c.fov=pose.fov;c.updateProjectionMatrix()
-    c.rotation.set(...pose.rotation,'YXZ')
+    const cs=this._camState
+    cs.heading=this.heading;cs.camLag=this.camLag;cs.camLat=this.camLat;cs.jitter=jitter
+    const pose=cameraPoseInto(this._camPose,d,t,mode,cs,lookBack)
+    c.position.set(pose.position[0],pose.position[1],pose.position[2])
+    if(Math.abs(c.fov-pose.fov)>1e-4){
+      c.fov=pose.fov
+      c.updateProjectionMatrix()
+    }
+    c.rotation.set(pose.rotation[0],pose.rotation[1],pose.rotation[2],'YXZ')
     this.sky.position.copy(c.position)
-    const so=this.sunOffset||[62,sunY[t.id],32]
-    this.sun.position.set(d.x+so[0],d.deck+so[1],d.z+so[2])
+    const so=this.sunOffset
+    const sx=so?so[0]:62,sy=so?so[1]:sunY[t.id],sz=so?so[2]:32
+    this.sun.position.set(d.x+sx,d.deck+sy,d.z+sz)
     this.sun.target.position.set(d.x,d.deck,d.z)
     this.renderScene()
   }
 }
 
-export function cameraPose(d,t,mode,camState={},lookBack=false){
+function cameraPoseInto(out,d,t,mode,camState={},lookBack=false){
   const speed=roadSpeed(d),flame=d.boostFlame||0,jitter=camState.jitter||0
   const narrow=typeof innerWidth!=='undefined'&&typeof innerHeight!=='undefined'&&innerWidth<innerHeight
+  const pos=out.position,rot=out.rotation
   if(mode===2){
     const cowlY=(d.model.cowlY||1.70)+(d.heave||0)
     const pitchBase=d.air||d.y>0?d.pitch:Math.atan(d.grade)+d.pitch*.65
     const sy=sin(d.yaw),cy=cos(d.yaw)
-    const fov=(narrow?74:58)+speed*.15+flame*7.5
+    out.fov=(narrow?74:58)+speed*.15+flame*7.5
     if(lookBack){
       const rearZ=.85
-      return {
-        position:[d.x-sy*rearZ,d.deck+d.y+.02+cowlY+.14-Math.sin(pitchBase)*rearZ+jitter*.5,d.z+cy*rearZ],
-        rotation:[-pitchBase-.08+jitter,-d.yaw+PI,-(d.air?d.roll:d.roll*.45)],
-        fov
-      }
+      pos[0]=d.x-sy*rearZ
+      pos[1]=d.deck+d.y+.02+cowlY+.14-Math.sin(pitchBase)*rearZ+jitter*.5
+      pos[2]=d.z+cy*rearZ
+      rot[0]=-pitchBase-.08+jitter
+      rot[1]=-d.yaw+PI
+      rot[2]=-(d.air?d.roll:d.roll*.45)
+      return out
     }
     const cowlZ=-.72
-    return {
-      position:[d.x-sy*cowlZ,d.deck+d.y+.02+cowlY-Math.sin(pitchBase)*cowlZ+jitter*.5,d.z+cy*cowlZ],
-      rotation:[pitchBase-.115+jitter,-d.yaw,d.air?d.roll:d.roll*.45],
-      fov
-    }
+    pos[0]=d.x-sy*cowlZ
+    pos[1]=d.deck+d.y+.02+cowlY-Math.sin(pitchBase)*cowlZ+jitter*.5
+    pos[2]=d.z+cy*cowlZ
+    rot[0]=pitchBase-.115+jitter
+    rot[1]=-d.yaw
+    rot[2]=d.air?d.roll:d.roll*.45
+    return out
   }
   const a=camState.heading??d.yaw
   const camLag=camState.camLag||0,camLat=camState.camLat||0
-  const dist=[8.1,12.2][mode]+speed*.034+camLag
+  const dist=CAM_DIST[mode]+speed*.034+camLag
   const grade=Math.atan(d.grade)*Math.cos(d.yaw-t.at(d.s).yaw)
   const kick=d.lastHit?d.impact*(d.lastHit.nx*cos(a)+d.lastHit.nz*sin(a)):0
-  const baseH=[3.55,6.0][mode],basePitch=[-.16,-.258][mode]
+  const baseH=CAM_HEIGHT[mode],basePitch=CAM_PITCH[mode]
   const dirSign=lookBack?1:-1
   const lift=d.deck+baseH+d.y*.82+dirSign*dist*grade*.76
-  return {
-    position:[
-      d.x+dirSign*sin(a)*dist+cos(a)*camLat+kick*cos(a)*.29,
-      lift+jitter+d.landing*.09,
-      d.z-dirSign*cos(a)*dist+sin(a)*camLat+kick*sin(a)*.29
-    ],
-    rotation:[
-      basePitch+(d.air?-.026:-dirSign*grade*.73)+jitter,
-      lookBack?-a+PI:-a,
-      (lookBack?1:-1)*(d.roll*.12-kick*.041)
-    ],
-    fov:(narrow?74:57)+speed*.17+flame*7.5
-  }
+  const sinA=sin(a),cosA=cos(a)
+  pos[0]=d.x+dirSign*sinA*dist+cosA*camLat+kick*cosA*.29
+  pos[1]=lift+jitter+d.landing*.09
+  pos[2]=d.z-dirSign*cosA*dist+sinA*camLat+kick*sinA*.29
+  rot[0]=basePitch+(d.air?-.026:-dirSign*grade*.73)+jitter
+  rot[1]=lookBack?-a+PI:-a
+  rot[2]=(lookBack?1:-1)*(d.roll*.12-kick*.041)
+  out.fov=(narrow?74:57)+speed*.17+flame*7.5
+  return out
+}
+
+export function cameraPose(d,t,mode,camState={},lookBack=false){
+  return cameraPoseInto({position:[0,0,0],rotation:[0,0,0],fov:57},d,t,mode,camState,lookBack)
 }
